@@ -451,6 +451,7 @@ export function createFinanceProjectRouter(deps: WorkflowRouteDeps): Router {
   router.post(
     '/payments/:paymentId/reconcile',
     deps.requireSession,
+    deps.requireStaffMfaVerified,
     deps.asyncHandler(async (req, res) => {
       if (!enforcePermission(req, res, deps, 'payment:verify_manual')) return;
       const paymentId = decodeURIComponent(req.params.paymentId || '').trim();
@@ -554,6 +555,7 @@ export function createFinanceProjectRouter(deps: WorkflowRouteDeps): Router {
   router.post(
     '/refunds',
     deps.requireSession,
+    deps.requireStaffMfaVerified,
     deps.asyncHandler(async (req, res) => {
       if (!enforcePermission(req, res, deps, 'refund:approve')) return;
       const body = req.body as Record<string, unknown>;
@@ -750,18 +752,131 @@ export function createFinanceProjectRouter(deps: WorkflowRouteDeps): Router {
       if (!enforcePermission(req, res, deps, 'project:assign')) return;
       const body = req.body as Record<string, unknown>;
       const orderId = typeof body?.orderId === 'string' ? body.orderId.trim() : '';
-      const leadId = typeof body?.leadId === 'string' ? body.leadId.trim() : '';
-      const memberIds = Array.isArray(body?.memberIds)
-        ? body.memberIds.filter((id): id is string => typeof id === 'string')
+      const rawLeadId = typeof body?.leadId === 'string' ? body.leadId.trim() : '';
+      const rawMemberIds = Array.isArray(body?.memberIds)
+        ? body.memberIds
+            .filter((id): id is string => typeof id === 'string')
+            .map((id) => id.trim())
+            .filter(Boolean)
         : [];
       const milestonesInput = Array.isArray(body?.milestones) ? body.milestones : [];
 
-      if (!orderId || !leadId) {
+      if (!orderId || !rawLeadId) {
         deps.sendApiError(req, res, 422, 'INVALID_PROJECT_ASSIGNMENT', 'Cần orderId và leadId (KT).');
         return;
       }
 
+      if (new Set(rawMemberIds).size !== rawMemberIds.length) {
+        deps.sendApiError(
+          req,
+          res,
+          422,
+          'DUPLICATE_PROJECT_MEMBERS',
+          'Danh sách thành viên dự án (memberIds) không được chứa mã nhân sự trùng lặp.',
+        );
+        return;
+      }
+
       const { db } = await deps.requireMongoDb();
+      const candidateStaffIds = Array.from(new Set([rawLeadId, ...rawMemberIds]));
+      const matchedStaff = await db
+        .collection<{
+          userId?: string;
+          code: string;
+          role: string;
+          status: string;
+          name?: string;
+        }>(COLLECTIONS.staffAccounts)
+        .find({
+          $or: [{ userId: { $in: candidateStaffIds } }, { code: { $in: candidateStaffIds } }],
+        } as never)
+        .toArray();
+
+      const findMatchedStaff = (inputId: string) =>
+        matchedStaff.find((s) => s.userId === inputId || s.code === inputId) ?? null;
+
+      const leadStaff = findMatchedStaff(rawLeadId);
+      if (!leadStaff) {
+        deps.sendApiError(
+          req,
+          res,
+          422,
+          'INVALID_PROJECT_STAFF',
+          `Trưởng nhóm kỹ thuật (${rawLeadId}) không tồn tại trong danh sách nhân sự.`,
+        );
+        return;
+      }
+      if (leadStaff.status !== 'active') {
+        deps.sendApiError(
+          req,
+          res,
+          422,
+          'INACTIVE_PROJECT_STAFF',
+          `Nhân sự ${leadStaff.name || rawLeadId} đang bị tạm khóa, không thể làm trưởng nhóm dự án.`,
+        );
+        return;
+      }
+      if (leadStaff.role !== 'KT') {
+        deps.sendApiError(
+          req,
+          res,
+          422,
+          'INVALID_PROJECT_STAFF_ROLE',
+          `Chỉ Kỹ thuật viên (KT) mới được gán làm trưởng nhóm dự án (nhận vai trò ${leadStaff.role}).`,
+        );
+        return;
+      }
+
+      const canonicalLeadId = leadStaff.userId || leadStaff.code;
+      const resolvedMemberIds: string[] = [];
+      for (const rawMid of rawMemberIds) {
+        const staffDoc = findMatchedStaff(rawMid);
+        if (!staffDoc) {
+          deps.sendApiError(
+            req,
+            res,
+            422,
+            'INVALID_PROJECT_STAFF',
+            `Thành viên kỹ thuật (${rawMid}) không tồn tại trong hệ thống nhân sự.`,
+          );
+          return;
+        }
+        if (staffDoc.status !== 'active') {
+          deps.sendApiError(
+            req,
+            res,
+            422,
+            'INACTIVE_PROJECT_STAFF',
+            `Tài khoản ${staffDoc.name || rawMid} đang bị tạm khóa, không thể gán vào dự án.`,
+          );
+          return;
+        }
+        if (staffDoc.role !== 'KT') {
+          deps.sendApiError(
+            req,
+            res,
+            422,
+            'INVALID_PROJECT_STAFF_ROLE',
+            `Chỉ Kỹ thuật viên (KT) đang hoạt động mới được gán vào dự án (tài khoản ${rawMid} có vai trò ${staffDoc.role}).`,
+          );
+          return;
+        }
+        resolvedMemberIds.push(staffDoc.userId || staffDoc.code);
+      }
+
+      if (new Set(resolvedMemberIds).size !== resolvedMemberIds.length) {
+        deps.sendApiError(
+          req,
+          res,
+          422,
+          'DUPLICATE_PROJECT_MEMBERS',
+          'Danh sách thành viên dự án có bản ghi trỏ về cùng một Kỹ thuật viên.',
+        );
+        return;
+      }
+
+      const leadId = canonicalLeadId;
+      const memberIds = resolvedMemberIds;
       const idempotencyKey =
         typeof req.headers['idempotency-key'] === 'string'
           ? req.headers['idempotency-key']
@@ -1421,6 +1536,13 @@ export function createFinanceProjectRouter(deps: WorkflowRouteDeps): Router {
       ) {
         return;
       }
+      if (req.sessionUser!.authKind === 'staff') {
+        let mfaPassed = false;
+        deps.requireStaffMfaVerified(req, res, () => {
+          mfaPassed = true;
+        });
+        if (!mfaPassed) return;
+      }
 
       const nowIso = new Date().toISOString();
       const isKh = req.sessionUser!.role === 'KH';
@@ -1503,6 +1625,7 @@ export function createFinanceProjectRouter(deps: WorkflowRouteDeps): Router {
   router.post(
     '/projects/:projectId/settlement',
     deps.requireSession,
+    deps.requireStaffMfaVerified,
     deps.asyncHandler(async (req, res) => {
       if (!enforcePermission(req, res, deps, 'payment:verify_manual')) return;
       const projectId = decodeURIComponent(req.params.projectId || '').trim();

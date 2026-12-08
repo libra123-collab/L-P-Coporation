@@ -3,15 +3,14 @@ import assert from 'node:assert/strict';
 import {
   buildConstrainedStaffEmail,
   extractLastNameEmailSlug,
-  formatBirthDateLabel,
-  formatBirthDateTo8DigitPassword,
   formatCreatedDateLabel,
   formatProvisionedCredentialsNote,
   generateReadableStaffPasscode,
+  generateTemporaryStaffPassword,
   getProvisionableStaffRoles,
+  isPasswordDerivedFromBirthDate,
   isValidDateInputValue,
-  normalizeBirthDateInput,
-  validateStaffBirthDatePassword,
+  validateStaffCredentialStrength,
   validateStaffProvisionForm,
   validateStaffSelfPasswordChange,
 } from './staffProvisioning';
@@ -42,32 +41,36 @@ test('extractLastNameEmailSlug and buildConstrainedStaffEmail format lastName.ro
   assert.equal(buildConstrainedStaffEmail('   ', 'ACC'), '');
 });
 
-test('birthDate normalization and 8-digit DDMMYYYY password derivation handle 03/02/1990 -> 03021990', () => {
-  const refNow = new Date(Date.UTC(2026, 11, 3));
-  assert.equal(normalizeBirthDateInput('1990-02-03', refNow), '1990-02-03');
-  assert.equal(normalizeBirthDateInput('03/02/1990', refNow), '1990-02-03');
-  assert.equal(normalizeBirthDateInput('03-02-1990', refNow), '1990-02-03');
-  assert.equal(normalizeBirthDateInput('1990-02-30', refNow), null);
-  assert.equal(normalizeBirthDateInput('2099-01-01', refNow), null);
+test('Stage 1 credential rules reject DOB/8-digit passwords and accept strong personal passwords', () => {
+  assert.equal(isPasswordDerivedFromBirthDate('03021990'), true);
+  assert.equal(isPasswordDerivedFromBirthDate('19900203'), true);
+  assert.equal(isPasswordDerivedFromBirthDate('03/02/1990', '1990-02-03'), true);
+  assert.equal(isPasswordDerivedFromBirthDate('An03021990!', '1990-02-03'), true);
+  assert.equal(isPasswordDerivedFromBirthDate('StaffStrong#2026', '1990-02-03'), false);
 
-  assert.equal(formatBirthDateTo8DigitPassword('1990-02-03', refNow), '03021990');
-  assert.equal(formatBirthDateTo8DigitPassword('03/02/1990', refNow), '03021990');
-  assert.equal(formatBirthDateLabel('1990-02-03', 'VN'), '03/02/1990');
+  const dobRes = validateStaffCredentialStrength('03021990');
+  assert.equal(dobRes.valid, false);
+  assert.equal(dobRes.code, 'DOB_PASSWORD_FORBIDDEN');
 
-  assert.equal(validateStaffBirthDatePassword('03021990', '1990-02-03', refNow).valid, true);
-  assert.equal(validateStaffBirthDatePassword('03021990', '03/02/1990', refNow).valid, true);
-  assert.equal(validateStaffBirthDatePassword('12345678', '1990-02-03', refNow).valid, false);
-  assert.equal(validateStaffBirthDatePassword('KeToan2026!', '1990-02-03', refNow).valid, false);
-  assert.equal(validateStaffBirthDatePassword('03021990', '', refNow).valid, false);
+  const shortRes = validateStaffCredentialStrength('Abc123');
+  assert.equal(shortRes.valid, false);
+  assert.equal(shortRes.code, 'WEAK_PASSWORD');
+
+  const noDigitRes = validateStaffCredentialStrength('OnlyLettersPass');
+  assert.equal(noDigitRes.valid, false);
+  assert.equal(noDigitRes.code, 'WEAK_PASSWORD');
+
+  const okRes = validateStaffCredentialStrength('LinhStrong#2026', {
+    email: 'linh.kt@lsstudio.com',
+  });
+  assert.equal(okRes.valid, true);
 });
 
-test('validateStaffProvisionForm enforces name, constrained email, createdDate, birthDate 8-digit password, and non-KH role', () => {
+test('validateStaffProvisionForm enforces name, constrained email, createdDate, strong optional tempPassword, and non-KH role', () => {
   assert.equal(
     validateStaffProvisionForm({
       name: 'A',
       email: 'a.kt@lsstudio.com',
-      birthDate: '1990-02-03',
-      password: '03021990',
       role: 'KT',
       createdDate: '2026-11-25',
     }).valid,
@@ -77,8 +80,6 @@ test('validateStaffProvisionForm enforces name, constrained email, createdDate, 
     validateStaffProvisionForm({
       name: 'Nguyễn Minh Linh',
       email: 'wrong@lsstudio.com',
-      birthDate: '1990-02-03',
-      password: '03021990',
       role: 'KT',
       createdDate: '2026-11-25',
     }).valid,
@@ -88,8 +89,6 @@ test('validateStaffProvisionForm enforces name, constrained email, createdDate, 
     validateStaffProvisionForm({
       name: 'Nguyễn Minh Linh',
       email: 'linh.acc@lsstudio.com',
-      birthDate: '1990-02-03',
-      password: '03021990',
       role: 'KT',
       createdDate: '2026-11-25',
     }).valid,
@@ -99,31 +98,18 @@ test('validateStaffProvisionForm enforces name, constrained email, createdDate, 
     validateStaffProvisionForm({
       name: 'Nguyễn Minh Linh',
       email: 'linh.kt@lsstudio.com',
-      birthDate: '1990-02-03',
-      password: '03021990',
       role: 'KT',
       createdDate: '2026-02-30',
     }).valid,
     false,
   );
+  // Rejects 8-digit DOB password
   assert.equal(
     validateStaffProvisionForm({
       name: 'Nguyễn Minh Linh',
       email: 'linh.kt@lsstudio.com',
-      birthDate: '1990-02-03',
-      password: 'Password123',
       role: 'KT',
-      createdDate: '2026-11-25',
-    }).valid,
-    false,
-  );
-  assert.equal(
-    validateStaffProvisionForm({
-      name: 'Nguyễn Minh Linh',
-      email: 'linh.kt@lsstudio.com',
-      birthDate: '1990-02-03',
-      password: '04021990',
-      role: 'KT',
+      temporaryPassword: '03021990',
       createdDate: '2026-11-25',
     }).valid,
     false,
@@ -132,20 +118,28 @@ test('validateStaffProvisionForm enforces name, constrained email, createdDate, 
     validateStaffProvisionForm({
       name: 'Nguyễn Minh Linh',
       email: 'linh.kh@lsstudio.com',
-      birthDate: '1990-02-03',
-      password: '03021990',
       role: 'KH',
       createdDate: '2026-11-25',
     }).valid,
     false,
   );
+  // Accepts auto-generated (omitted) temporary password
   assert.equal(
     validateStaffProvisionForm({
       name: 'Nguyễn Văn An',
       email: 'an.acc@lsstudio.com',
-      birthDate: '1990-02-03',
-      password: '03021990',
       role: 'ACC',
+      createdDate: '2026-11-25',
+    }).valid,
+    true,
+  );
+  // Accepts strong temporary password
+  assert.equal(
+    validateStaffProvisionForm({
+      name: 'Nguyễn Văn An',
+      email: 'an.acc@lsstudio.com',
+      role: 'ACC',
+      temporaryPassword: generateTemporaryStaffPassword(14),
       createdDate: '2026-11-25',
     }).valid,
     true,
@@ -154,10 +148,19 @@ test('validateStaffProvisionForm enforces name, constrained email, createdDate, 
   assert.equal(formatCreatedDateLabel('2026-11-25', 'VN'), '25/11/2026');
 });
 
-test('validateStaffSelfPasswordChange enforces strong new password different from current DOB password', () => {
+test('validateStaffSelfPasswordChange enforces strong new password rejecting DOB/same password', () => {
   assert.equal(
     validateStaffSelfPasswordChange({
-      currentPassword: '03021990',
+      currentPassword: 'TempInit#2026A',
+      newPassword: 'TempInit#2026A',
+      confirmPassword: 'TempInit#2026A',
+      lang: 'VN',
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateStaffSelfPasswordChange({
+      currentPassword: 'TempInit#2026A',
       newPassword: '03021990',
       confirmPassword: '03021990',
       lang: 'VN',
@@ -166,7 +169,7 @@ test('validateStaffSelfPasswordChange enforces strong new password different fro
   );
   assert.equal(
     validateStaffSelfPasswordChange({
-      currentPassword: '03021990',
+      currentPassword: 'TempInit#2026A',
       newPassword: 'onlyletters',
       confirmPassword: 'onlyletters',
       lang: 'VN',
@@ -175,7 +178,7 @@ test('validateStaffSelfPasswordChange enforces strong new password different fro
   );
   assert.equal(
     validateStaffSelfPasswordChange({
-      currentPassword: '03021990',
+      currentPassword: 'TempInit#2026A',
       newPassword: 'AnMoi2026!',
       confirmPassword: 'Mismatch2026!',
       lang: 'VN',
@@ -184,39 +187,38 @@ test('validateStaffSelfPasswordChange enforces strong new password different fro
   );
   assert.equal(
     validateStaffSelfPasswordChange({
-      currentPassword: '03021990',
+      currentPassword: 'TempInit#2026A',
       newPassword: 'AnMoi2026!',
       confirmPassword: 'AnMoi2026!',
+      email: 'an.acc@lsstudio.com',
       lang: 'VN',
     }).valid,
     true,
   );
 });
 
-test('generateReadableStaffPasscode creates role-prefixed passwords >= 10 chars', () => {
+test('generateReadableStaffPasscode creates high-entropy CSPRNG temporary passwords passing strength rules', () => {
   const code = generateReadableStaffPasscode('KT');
-  assert.ok(code.startsWith('KT-'));
-  assert.ok(code.length >= 10);
+  assert.ok(code.length >= 12);
+  assert.equal(validateStaffCredentialStrength(code).valid, true);
   const second = generateReadableStaffPasscode('ACC');
-  assert.ok(second.startsWith('ACC-'));
   assert.notEqual(code, second);
 });
 
-test('formatProvisionedCredentialsNote includes employee email, birthDate, password, role, and createdAt in VN and ENG', () => {
+test('formatProvisionedCredentialsNote includes one-time credentials without birthDate in VN and ENG', () => {
   const vnNote = formatProvisionedCredentialsNote(
     {
       name: 'Nguyễn Minh Linh',
       email: 'linh.kt@lsstudio.com',
       role: 'KT',
-      birthDate: '1990-02-03',
       createdAt: '2026-11-25',
     },
-    '03021990',
+    { temporaryPassword: 'Lp#Temp92Km4!Xq', inviteToken: 'inv_tok_abc123' },
     'VN',
   );
   assert.ok(vnNote.includes('linh.kt@lsstudio.com'));
-  assert.ok(vnNote.includes('03/02/1990'));
-  assert.ok(vnNote.includes('03021990'));
+  assert.ok(vnNote.includes('Lp#Temp92Km4!Xq'));
+  assert.ok(vnNote.includes('inv_tok_abc123'));
   assert.ok(vnNote.includes('Kỹ thuật'));
   assert.ok(vnNote.includes('25/11/2026'));
 
@@ -225,15 +227,14 @@ test('formatProvisionedCredentialsNote includes employee email, birthDate, passw
       name: 'Lan Phạm',
       email: 'pham.acc@lsstudio.com',
       role: 'ACC',
-      birthDate: '1992-08-15',
       createdAt: '2026-11-25',
     },
-    '15081992',
+    { temporaryPassword: 'Lp#Temp92Km4!Xq', inviteToken: 'inv_tok_xyz789' },
     'ENG',
   );
   assert.ok(engNote.includes('pham.acc@lsstudio.com'));
-  assert.ok(engNote.includes('1992-08-15'));
-  assert.ok(engNote.includes('15081992'));
+  assert.ok(engNote.includes('Lp#Temp92Km4!Xq'));
+  assert.ok(engNote.includes('inv_tok_xyz789'));
   assert.ok(engNote.includes('ACC'));
   assert.ok(engNote.includes('2026-11-25'));
 });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import nodeCrypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Db } from 'mongodb';
 import { createAstraApp, resolveMongoConnectionConfig } from './server';
@@ -188,6 +189,7 @@ function extractSessionCookie(res: Response): string {
 test('Security headers, CSP frame-ancestors, and production CORS allowlist work as expected', async () => {
   const srv = await startTestServer({
     nodeEnv: 'production',
+    mfaEncryptionKey: 'test-prod-mfa-encryption-key-32chars',
     allowedOrigins: ['https://astra.example.com'],
     dbOverride: null,
   });
@@ -360,8 +362,6 @@ test('Staff RBAC, constrained email, session revocation, tokenVersion bump, lock
       body: JSON.stringify({
         name: 'Nguyễn Văn An',
         email: 'wrong@lsstudio.com',
-        birthDate: '1990-02-03',
-        password: '03021990',
         role: 'KT',
       }),
     });
@@ -376,14 +376,13 @@ test('Staff RBAC, constrained email, session revocation, tokenVersion bump, lock
       body: JSON.stringify({
         name: 'Nguyễn Văn An',
         email: 'an.kt@lsstudio.com',
-        birthDate: '1990-02-03',
-        password: 'StaffPass123',
+        password: '03021990',
         role: 'KT',
       }),
     });
     assert.equal(badDobPass.status, 400);
     const badDobJson = (await badDobPass.json()) as { error: { code: string } };
-    assert.equal(badDobJson.error.code, 'BIRTH_DATE_PASSWORD_MISMATCH');
+    assert.equal(badDobJson.error.code, 'DOB_PASSWORD_FORBIDDEN');
 
     const createStaff = await fetch(`${srv.baseUrl}/api/admin/staff-accounts`, {
       method: 'POST',
@@ -394,8 +393,7 @@ test('Staff RBAC, constrained email, session revocation, tokenVersion bump, lock
       body: JSON.stringify({
         name: 'Nguyễn Văn An',
         email: 'an.kt@lsstudio.com',
-        birthDate: '03/02/1990',
-        password: '03021990',
+        password: 'AnTemp#2026A',
         role: 'KT',
         createdDate: '2026-11-26',
       }),
@@ -414,11 +412,11 @@ test('Staff RBAC, constrained email, session revocation, tokenVersion bump, lock
     const locked = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'an.kt@lsstudio.com', password: '03021990' }),
+      body: JSON.stringify({ email: 'an.kt@lsstudio.com', password: 'AnTemp#2026A' }),
     });
     assert.equal(locked.status, 429);
 
-    // Provision a second staff member to test login + tokenVersion invalidation + CSRF + logout
+    // Provision a second staff member via single-use invite token to test login + tokenVersion invalidation + CSRF + logout
     const createChau = await fetch(`${srv.baseUrl}/api/admin/staff-accounts`, {
       method: 'POST',
       headers: {
@@ -428,17 +426,32 @@ test('Staff RBAC, constrained email, session revocation, tokenVersion bump, lock
       body: JSON.stringify({
         name: 'Trần Minh Châu',
         email: 'chau.acc@lsstudio.com',
-        birthDate: '1994-11-25',
-        password: '25111994',
         role: 'ACC',
       }),
     });
     assert.equal(createChau.status, 201);
+    const chauJson = (await createChau.json()) as {
+      onboardingCredential: { temporaryPassword: string; inviteToken: string };
+    };
+    assert.ok(chauJson.onboardingCredential.temporaryPassword.length >= 12);
+    assert.ok(chauJson.onboardingCredential.inviteToken.length >= 16);
+
+    const activateChau = await fetch(`${srv.baseUrl}/api/auth/accept-invite`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'chau.acc@lsstudio.com',
+        inviteToken: chauJson.onboardingCredential.inviteToken,
+        newPassword: 'ChauPersonal#2026',
+        confirmPassword: 'ChauPersonal#2026',
+      }),
+    });
+    assert.equal(activateChau.status, 200);
 
     const staffLogin = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'chau.acc@lsstudio.com', password: '25111994' }),
+      body: JSON.stringify({ email: 'chau.acc@lsstudio.com', password: 'ChauPersonal#2026' }),
     });
     assert.equal(staffLogin.status, 200);
     const staffCookie = extractSessionCookie(staffLogin);
@@ -599,6 +612,7 @@ test('Unified persistence fail-closes 503 without DB, handles mid-session DB thr
   const noDbSrv = await startTestServer({
     dbOverride: null,
     adminBootstrapSecret: 'boot-nodb-secret',
+    geminiApiKey: '',
     verifyGoogleIdToken: async () => ({
       uid: 'u1',
       email: 'user@example.com',
@@ -1038,8 +1052,7 @@ test('F08: Customer Google/GitHub login matching existing staff email stays stri
       body: JSON.stringify({
         name: 'Lê Thị Hoa',
         email: 'hoa.cs@lsstudio.com',
-        birthDate: '1992-07-14',
-        password: '14071992',
+        password: 'HoaTemp#2026A',
         role: 'CS',
       }),
     });
@@ -1070,7 +1083,7 @@ test('F08: Customer Google/GitHub login matching existing staff email stays stri
     const staffLogin = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'hoa.cs@lsstudio.com', password: '14071992' }),
+      body: JSON.stringify({ email: 'hoa.cs@lsstudio.com', password: 'HoaTemp#2026A' }),
     });
     assert.equal(staffLogin.status, 200);
     const staffJson = (await staffLogin.json()) as { user: { role: string } };
@@ -1213,8 +1226,7 @@ test('F09: Staff TOTP MFA enrollment, login challenge, replay protection, recove
       body: JSON.stringify({
         name: 'Phạm Văn Bình',
         email: 'binh.kt@lsstudio.com',
-        birthDate: '1993-04-18',
-        password: '18041993',
+        password: 'BinhTemp#2026A',
         role: 'KT',
       }),
     });
@@ -1222,7 +1234,7 @@ test('F09: Staff TOTP MFA enrollment, login challenge, replay protection, recove
     const binhLogin = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'binh.kt@lsstudio.com', password: '18041993' }),
+      body: JSON.stringify({ email: 'binh.kt@lsstudio.com', password: 'BinhTemp#2026A' }),
     });
     assert.equal(binhLogin.status, 200);
     const binhToken = ((await binhLogin.json()) as { token: string }).token;
@@ -1294,20 +1306,33 @@ test('F14: Last active Admin (AD) protection blocks single and concurrent demoti
       body: JSON.stringify({
         name: 'Nguyễn Quản Trị',
         email: 'tri.ad@lsstudio.com',
-        birthDate: '1988-09-10',
-        password: '10091988',
+        password: 'TriTemp#2026A',
         role: 'AD',
       }),
     });
     assert.equal(createAd2.status, 201);
 
-    const ad2Login = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
+    const ad2InitLogin = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'tri.ad@lsstudio.com', password: '10091988' }),
+      body: JSON.stringify({ email: 'tri.ad@lsstudio.com', password: 'TriTemp#2026A' }),
     });
-    assert.equal(ad2Login.status, 200);
-    const ad2Token = ((await ad2Login.json()) as { token: string }).token;
+    assert.equal(ad2InitLogin.status, 200);
+    const ad2InitToken = ((await ad2InitLogin.json()) as { token: string }).token;
+    const ad2Rotate = await fetch(`${srv.baseUrl}/api/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ad2InitToken}`,
+      },
+      body: JSON.stringify({
+        currentPassword: 'TriTemp#2026A',
+        newPassword: 'TriPersonal#2026B',
+        confirmPassword: 'TriPersonal#2026B',
+      }),
+    });
+    assert.equal(ad2Rotate.status, 200);
+    const ad2Token = ((await ad2Rotate.json()) as { token: string }).token;
 
     const [demote1, demote2] = await Promise.all([
       fetch(`${srv.baseUrl}/api/admin/staff-accounts/${encodeURIComponent('admin@lsstudio.com')}`, {
@@ -1658,14 +1683,44 @@ test('resolveMongoConnectionConfig ignores AI Studio template placeholders and s
   assert.equal(primary.sourceKey, 'MONGODB_URI');
 });
 
-test('Production default (REQUIRE_STAFF_MFA unset) allows AD to list & provision phuc.hr@lsstudio.com and supports staff login', async () => {
+test('Stage 1 Production MFA Fail-Fast, Always-On Production MFA, and Forced Password Rotation work end-to-end', async () => {
   const prevRequireMfa = process.env.REQUIRE_STAFF_MFA;
+  const prevMfaKey = process.env.MFA_ENCRYPTION_KEY;
   delete process.env.REQUIRE_STAFF_MFA;
+  delete process.env.MFA_ENCRYPTION_KEY;
+
+  // Test 8a: Production MUST fail fast without MFA_ENCRYPTION_KEY (>= 16 chars)
+  await assert.rejects(
+    () =>
+      createAstraApp({
+        nodeEnv: 'production',
+        mountVite: false,
+        sessionSecret: 'prod-test-session-secret-with-at-least-32-chars',
+        dbOverride: createMockDb('astra_fail_no_key'),
+      }),
+    (err: unknown) => err instanceof Error && err.message.includes('MFA_ENCRYPTION_KEY'),
+  );
+
+  // Test 8b: Production MUST fail fast if REQUIRE_STAFF_MFA=false or requireStaffMfa: false
+  await assert.rejects(
+    () =>
+      createAstraApp({
+        nodeEnv: 'production',
+        mountVite: false,
+        sessionSecret: 'prod-test-session-secret-with-at-least-32-chars',
+        mfaEncryptionKey: 'prod-test-mfa-encryption-key-32-chars',
+        requireStaffMfa: false,
+        dbOverride: createMockDb('astra_fail_mfa_disabled'),
+      }),
+    (err: unknown) => err instanceof Error && err.message.includes('REQUIRE_STAFF_MFA'),
+  );
+
   const db = createMockDb('astra_prod_provision');
   const srv = await startTestServer({
     dbOverride: db,
     nodeEnv: 'production',
     sessionSecret: 'prod-test-session-secret-with-at-least-32-chars',
+    mfaEncryptionKey: 'prod-test-mfa-encryption-key-32-chars',
     adminBootstrapSecret: 'boot-prod-secret',
   });
 
@@ -1680,13 +1735,38 @@ test('Production default (REQUIRE_STAFF_MFA unset) allows AD to list & provision
       }),
     });
     assert.equal(claimRes.status, 201);
-    const { token: adminToken } = (await claimRes.json()) as { token: string };
+    const { token: initialAdminToken } = (await claimRes.json()) as { token: string };
+
+    // In production, un-enrolled AD MUST enroll & verify TOTP before accessing /api/admin/staff-accounts
+    const blockedBeforeMfa = await fetch(`${srv.baseUrl}/api/admin/staff-accounts`, {
+      headers: { Authorization: `Bearer ${initialAdminToken}` },
+    });
+    assert.equal(blockedBeforeMfa.status, 403);
+    assert.equal(((await blockedBeforeMfa.json()) as { error: { code: string } }).error.code, 'MFA_ENROLLMENT_REQUIRED');
+
+    const enrollRes = await fetch(`${srv.baseUrl}/api/auth/mfa/enroll`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${initialAdminToken}` },
+    });
+    assert.equal(enrollRes.status, 200);
+    const enrollJson = (await enrollRes.json()) as { manualEntryKey: string };
+    const verifyRes = await fetch(`${srv.baseUrl}/api/auth/mfa/verify-enroll`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${initialAdminToken}`,
+      },
+      body: JSON.stringify({ code: computeTotpCode(enrollJson.manualEntryKey, getTotpCounter(Date.now())) }),
+    });
+    assert.equal(verifyRes.status, 200);
+    const adminToken = ((await verifyRes.json()) as { token: string }).token;
 
     const listRes = await fetch(`${srv.baseUrl}/api/admin/staff-accounts`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert.equal(listRes.status, 200);
 
+    // Provision phuc.hr@lsstudio.com via server-generated CSPRNG temporary password & single-use invite token
     const provisionRes = await fetch(`${srv.baseUrl}/api/admin/staff-accounts`, {
       method: 'POST',
       headers: {
@@ -1697,39 +1777,50 @@ test('Production default (REQUIRE_STAFF_MFA unset) allows AD to list & provision
         name: 'Nguyễn Trần Gia Phúc',
         role: 'HR',
         createdDate: '2026-11-28',
-        birthDate: '2001-06-15',
         email: 'phuc.hr@lsstudio.com',
-        password: '15062001',
       }),
     });
     assert.equal(provisionRes.status, 201);
     const provJson = (await provisionRes.json()) as {
-      account: { email: string; role: string; name: string; birthDate?: string | null };
+      account: { email: string; role: string; name: string; birthDate?: unknown; mustChangePassword?: boolean };
+      onboardingCredential: { temporaryPassword: string; inviteToken: string };
       persistedInMongo: boolean;
     };
     assert.equal(provJson.account.email, 'phuc.hr@lsstudio.com');
     assert.equal(provJson.account.role, 'HR');
-    assert.equal(provJson.account.birthDate, '2001-06-15');
+    assert.equal(provJson.account.birthDate, undefined);
+    assert.equal(provJson.account.mustChangePassword, true);
     assert.equal(provJson.persistedInMongo, true);
+
+    const tempPw = provJson.onboardingCredential.temporaryPassword;
+    assert.ok(tempPw.length >= 12);
 
     const staffLoginRes = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'phuc.hr@lsstudio.com',
-        password: '15062001',
+        password: tempPw,
         platform: 'website',
       }),
     });
     assert.equal(staffLoginRes.status, 200);
     const staffLoginJson = (await staffLoginRes.json()) as {
       token: string;
-      user: { role: string; email: string };
+      user: { role: string; email: string; mustChangePassword?: boolean };
     };
     assert.equal(staffLoginJson.user.email, 'phuc.hr@lsstudio.com');
     assert.equal(staffLoginJson.user.role, 'HR');
+    assert.equal(staffLoginJson.user.mustChangePassword, true);
 
-    // Employee self-changes initial DOB password to their own personal strong password
+    // Test 9: Gated from operational endpoints until rotating temporary password
+    const blockedBeforeRotate = await fetch(`${srv.baseUrl}/api/dashboard/summary`, {
+      headers: { Authorization: `Bearer ${staffLoginJson.token}` },
+    });
+    assert.equal(blockedBeforeRotate.status, 403);
+    assert.equal(((await blockedBeforeRotate.json()) as { error: { code: string } }).error.code, 'PASSWORD_CHANGE_REQUIRED');
+
+    // Employee self-changes temporary password to personal strong password
     const selfChangeRes = await fetch(`${srv.baseUrl}/api/auth/change-password`, {
       method: 'POST',
       headers: {
@@ -1737,36 +1828,45 @@ test('Production default (REQUIRE_STAFF_MFA unset) allows AD to list & provision
         Authorization: `Bearer ${staffLoginJson.token}`,
       },
       body: JSON.stringify({
-        currentPassword: '15062001',
-        newPassword: 'PhucPersonal2026',
-        confirmPassword: 'PhucPersonal2026',
+        currentPassword: tempPw,
+        newPassword: 'PhucPersonal#2026',
+        confirmPassword: 'PhucPersonal#2026',
       }),
     });
     assert.equal(selfChangeRes.status, 200);
+    const rotatedJson = (await selfChangeRes.json()) as { token: string; user: { mustChangePassword: boolean } };
+    assert.equal(rotatedJson.user.mustChangePassword, false);
 
-    const oldDobLogin = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
+    // Operational access (before MFA enrollment, /api/dashboard/summary works; sensitive routes need MFA)
+    const afterRotateRes = await fetch(`${srv.baseUrl}/api/dashboard/summary`, {
+      headers: { Authorization: `Bearer ${rotatedJson.token}` },
+    });
+    assert.equal(afterRotateRes.status, 200);
+
+    const oldTempLogin = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'phuc.hr@lsstudio.com',
-        password: '15062001',
+        password: tempPw,
         platform: 'website',
       }),
     });
-    assert.equal(oldDobLogin.status, 401);
+    assert.equal(oldTempLogin.status, 401);
 
     const newPersonalLogin = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'phuc.hr@lsstudio.com',
-        password: 'PhucPersonal2026',
+        password: 'PhucPersonal#2026',
         platform: 'website',
       }),
     });
     assert.equal(newPersonalLogin.status, 200);
   } finally {
     if (prevRequireMfa !== undefined) process.env.REQUIRE_STAFF_MFA = prevRequireMfa;
+    if (prevMfaKey !== undefined) process.env.MFA_ENCRYPTION_KEY = prevMfaKey;
     await srv.close();
   }
 });
@@ -1778,11 +1878,12 @@ test('Cookie auth behind loopback proxy (nginx X-Forwarded-Host + HTTPS Origin) 
     nodeEnv: 'production',
     trustProxy: false,
     sessionSecret: 'proxy-test-session-secret-with-at-least-32-chars',
+    mfaEncryptionKey: 'proxy-test-mfa-encryption-key-32-chars',
     adminBootstrapSecret: 'boot-proxy-secret',
   });
 
   try {
-    await fetch(`${srv.baseUrl}/api/auth/admin-claim`, {
+    const claimRes = await fetch(`${srv.baseUrl}/api/auth/admin-claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1791,6 +1892,22 @@ test('Cookie auth behind loopback proxy (nginx X-Forwarded-Host + HTTPS Origin) 
         bootstrapSecret: 'boot-proxy-secret',
       }),
     });
+    const initToken = ((await claimRes.json()) as { token: string }).token;
+    const enrollRes = await fetch(`${srv.baseUrl}/api/auth/mfa/enroll`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${initToken}` },
+    });
+    const { manualEntryKey } = (await enrollRes.json()) as { manualEntryKey: string };
+    // Enroll using previous TOTP step counter so subsequent login step works immediately without replay conflict
+    const verifyRes = await fetch(`${srv.baseUrl}/api/auth/mfa/verify-enroll`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${initToken}`,
+      },
+      body: JSON.stringify({ code: computeTotpCode(manualEntryKey, getTotpCounter(Date.now()) - 1) }),
+    });
+    assert.equal(verifyRes.status, 200);
 
     const proxyOrigin = 'https://ais-dev-test.run.app';
     const loginRes = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
@@ -1807,8 +1924,24 @@ test('Cookie auth behind loopback proxy (nginx X-Forwarded-Host + HTTPS Origin) 
       }),
     });
     assert.equal(loginRes.status, 200);
+    const challengePayload = (await loginRes.json()) as { mfaRequired: boolean; challengeToken: string };
+    assert.equal(challengePayload.mfaRequired, true);
 
-    const setCookieHeader = loginRes.headers.get('set-cookie') || '';
+    const mfaRes = await fetch(`${srv.baseUrl}/api/auth/mfa/challenge`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: proxyOrigin,
+        'X-Forwarded-Host': 'ais-dev-test.run.app',
+      },
+      body: JSON.stringify({
+        challengeToken: challengePayload.challengeToken,
+        code: computeTotpCode(manualEntryKey, getTotpCounter(Date.now())),
+      }),
+    });
+    assert.equal(mfaRes.status, 200);
+
+    const setCookieHeader = mfaRes.headers.get('set-cookie') || '';
     assert.match(setCookieHeader, /SameSite=None/);
     assert.match(setCookieHeader, /Secure/);
     assert.match(setCookieHeader, /Partitioned/);
@@ -1828,9 +1961,7 @@ test('Cookie auth behind loopback proxy (nginx X-Forwarded-Host + HTTPS Origin) 
         name: 'Nguyễn Trần Gia Phúc',
         role: 'HR',
         createdDate: '2026-11-28',
-        birthDate: '2001-06-15',
         email: 'phuc.hr@lsstudio.com',
-        password: '15062001',
       }),
     });
     assert.equal(okProvision.status, 201);
@@ -1848,9 +1979,7 @@ test('Cookie auth behind loopback proxy (nginx X-Forwarded-Host + HTTPS Origin) 
         name: 'Kẻ Tấn Công',
         role: 'HR',
         createdDate: '2026-11-28',
-        birthDate: '2001-06-15',
         email: 'tan.hr@lsstudio.com',
-        password: '15062001',
       }),
     });
     assert.equal(evilProvision.status, 403);
@@ -1858,4 +1987,237 @@ test('Cookie auth behind loopback proxy (nginx X-Forwarded-Host + HTTPS Origin) 
     await srv.close();
   }
 });
+
+test('Stage 1 Security Tests 7 & 10: Sensitive MFA gate, single-use invite lifecycle, legacy DOB block, and zero secret/birthDate leakage', async () => {
+  const db = createMockDb('astra_stage1_sec');
+  const srv = await startTestServer({
+    dbOverride: db,
+    adminBootstrapSecret: 'boot-stage1-sec',
+    requireStaffMfa: true,
+    mfaEncryptionKey: 'stage1-mfa-encryption-key-32-chars',
+  });
+
+  try {
+    // Claim Admin and enroll + verify TOTP
+    const claimRes = await fetch(`${srv.baseUrl}/api/auth/admin-claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'admin@lsstudio.com',
+        password: 'AdminPass123',
+        bootstrapSecret: 'boot-stage1-sec',
+      }),
+    });
+    const initAdToken = ((await claimRes.json()) as { token: string }).token;
+    const enrollAd = await fetch(`${srv.baseUrl}/api/auth/mfa/enroll`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${initAdToken}` },
+    });
+    const { manualEntryKey: adSecret } = (await enrollAd.json()) as { manualEntryKey: string };
+    const verifyAd = await fetch(`${srv.baseUrl}/api/auth/mfa/verify-enroll`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${initAdToken}`,
+      },
+      body: JSON.stringify({ code: computeTotpCode(adSecret, getTotpCounter(Date.now())) }),
+    });
+    const adToken = ((await verifyAd.json()) as { token: string }).token;
+
+    // Seed an unverified AD (or KT/ACC without MFA) token directly to test Test 7 sensitive route MFA gate
+    const provAcc = await fetch(`${srv.baseUrl}/api/admin/staff-accounts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adToken}`,
+      },
+      body: JSON.stringify({ name: 'Lê Kế Toán', email: 'toan.acc@lsstudio.com', role: 'ACC' }),
+    });
+    assert.equal(provAcc.status, 201);
+    const provAccJson = (await provAcc.json()) as {
+      account: Record<string, unknown>;
+      onboardingCredential: { temporaryPassword: string; inviteToken: string };
+    };
+    const accActivate = await fetch(`${srv.baseUrl}/api/auth/accept-invite`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'toan.acc@lsstudio.com',
+        inviteToken: provAccJson.onboardingCredential.inviteToken,
+        newPassword: 'ToanPersonal#2026',
+        confirmPassword: 'ToanPersonal#2026',
+      }),
+    });
+    assert.equal(accActivate.status, 200);
+    const accNoMfaToken = ((await accActivate.json()) as { token: string }).token;
+
+    // Single-use invite: second use of same inviteToken MUST fail (401/410)
+    const reuseInvite = await fetch(`${srv.baseUrl}/api/auth/accept-invite`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'toan.acc@lsstudio.com',
+        inviteToken: provAccJson.onboardingCredential.inviteToken,
+        newPassword: 'ToanPersonal2#2026',
+        confirmPassword: 'ToanPersonal2#2026',
+      }),
+    });
+    assert.ok([401, 410].includes(reuseInvite.status));
+
+    // Test 7: Unverified MFA staff blocked (403 MFA_ENROLLMENT_REQUIRED / MFA_REQUIRED) from ALL sensitive actions!
+    const sensitiveChecks = [
+      await fetch(`${srv.baseUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${initAdToken}` },
+        body: JSON.stringify({ orderId: 'ORD-1', leadId: 'usr-1' }),
+      }),
+      await fetch(`${srv.baseUrl}/api/refunds`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accNoMfaToken}` },
+        body: JSON.stringify({ paymentId: 'PAY-1', amountMinor: 1000, reason: 'Test' }),
+      }),
+      await fetch(`${srv.baseUrl}/api/payments/PAY-1/reconcile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accNoMfaToken}` },
+        body: JSON.stringify({ providerTxnId: 'TXN-1', bankStatementRef: 'REF-1', confirmedAmountMinor: 1000 }),
+      }),
+      await fetch(`${srv.baseUrl}/api/projects/PRJ-1/settlement`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accNoMfaToken}` },
+      }),
+      await fetch(`${srv.baseUrl}/api/documents/VER-1/grants`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${initAdToken}` },
+        body: JSON.stringify({ granteeId: 'usr-1', actions: ['download'] }),
+      }),
+      await fetch(`${srv.baseUrl}/api/documents/grants/GR-1/revoke`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${initAdToken}` },
+      }),
+      await fetch(`${srv.baseUrl}/api/admin/staff-accounts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${initAdToken}` },
+        body: JSON.stringify({ name: 'Test Staff', email: 'staff.kt@lsstudio.com', role: 'KT' }),
+      }),
+      await fetch(`${srv.baseUrl}/api/admin/staff-accounts/${encodeURIComponent('toan.acc@lsstudio.com')}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${initAdToken}` },
+        body: JSON.stringify({ status: 'disabled' }),
+      }),
+    ];
+    for (const res of sensitiveChecks) {
+      assert.equal(res.status, 403, `Expected 403 MFA gate on ${res.url}, got ${res.status}`);
+      const errBody = (await res.json()) as { error: { code: string } };
+      assert.ok(
+        ['MFA_ENROLLMENT_REQUIRED', 'MFA_REQUIRED'].includes(errBody.error.code),
+        `Unexpected MFA error code: ${errBody.error.code}`,
+      );
+    }
+
+    // Reissue & Revoke invite lifecycle
+    const reissueRes = await fetch(
+      `${srv.baseUrl}/api/admin/staff-accounts/${encodeURIComponent('toan.acc@lsstudio.com')}/reissue-invite`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adToken}` },
+      },
+    );
+    assert.equal(reissueRes.status, 200);
+    const reissueJson = (await reissueRes.json()) as {
+      onboardingCredential: { temporaryPassword: string; inviteToken: string };
+    };
+    assert.ok(reissueJson.onboardingCredential.inviteToken.length >= 16);
+
+    const revokeRes = await fetch(
+      `${srv.baseUrl}/api/admin/staff-accounts/${encodeURIComponent('toan.acc@lsstudio.com')}/revoke-invite`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adToken}` },
+      },
+    );
+    assert.equal(revokeRes.status, 200);
+
+    const useRevokedInvite = await fetch(`${srv.baseUrl}/api/auth/accept-invite`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'toan.acc@lsstudio.com',
+        inviteToken: reissueJson.onboardingCredential.inviteToken,
+        newPassword: 'ToanPersonal3#2026',
+        confirmPassword: 'ToanPersonal3#2026',
+      }),
+    });
+    assert.equal(useRevokedInvite.status, 401);
+    assert.equal(
+      ((await useRevokedInvite.json()) as { error: { code: string } }).error.code,
+      'INVITE_REVOKED_OR_USED',
+    );
+
+    // Test 10: Legacy unrotated DOB password rejected (403 LEGACY_CREDENTIAL_EXPIRED)
+    const legacyHash = nodeCrypto
+      .createHash('sha256')
+      .update('03021990')
+      .digest('hex');
+    // Match server scrypt hash format via manual insert using scryptSync
+    const salt = '00112233445566778899aabbccddeeff';
+    const derived = nodeCrypto.scryptSync('03021990', salt, 64).toString('hex');
+    assert.ok(legacyHash.length > 0);
+    await db.collection('staff_accounts').insertOne({
+      userId: 'usr_legacy_kt',
+      code: 'STF-LEGACY',
+      name: 'Nhân viên Legacy',
+      email: 'legacy.kt@lsstudio.com',
+      role: 'KT',
+      status: 'active',
+      birthDate: '1990-02-03',
+      salt,
+      passwordHash: derived,
+      passwordChangedAt: null,
+      tokenVersion: 1,
+      failedLoginAttempts: 0,
+      createdAt: new Date().toISOString(),
+    });
+    const legacyLogin = await fetch(`${srv.baseUrl}/api/auth/staff-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'legacy.kt@lsstudio.com', password: '03021990' }),
+    });
+    assert.equal(legacyLogin.status, 403);
+    assert.equal(((await legacyLogin.json()) as { error: { code: string } }).error.code, 'LEGACY_CREDENTIAL_EXPIRED');
+
+    // Verify GET /api/admin/staff-accounts & audit_logs never leak birthDate, passwordHash, or raw invite tokens
+    const listStaff = await fetch(`${srv.baseUrl}/api/admin/staff-accounts`, {
+      headers: { Authorization: `Bearer ${adToken}` },
+    });
+    assert.equal(listStaff.status, 200);
+    const listJson = (await listStaff.json()) as { accounts: Array<Record<string, unknown>> };
+    for (const acc of listJson.accounts) {
+      assert.equal('birthDate' in acc, false, 'birthDate must never be exposed in GET /api/admin/staff-accounts');
+      assert.equal('passwordHash' in acc, false);
+      assert.equal('inviteToken' in acc, false);
+      assert.equal('inviteTokenHash' in acc, false);
+    }
+
+    const audits = await db.collection('audit_logs').find({}).toArray();
+    const auditSerialized = JSON.stringify(audits);
+    assert.equal(
+      auditSerialized.includes(provAccJson.onboardingCredential.inviteToken),
+      false,
+      'Raw invite token must never be logged in audit_logs',
+    );
+    assert.equal(
+      auditSerialized.includes(provAccJson.onboardingCredential.temporaryPassword),
+      false,
+      'Temporary password must never be logged in audit_logs',
+    );
+    assert.equal(
+      auditSerialized.includes(reissueJson.onboardingCredential.inviteToken),
+      false,
+      'Reissued invite token must never be logged in audit_logs',
+    );
+  } finally {
+    await srv.close();
+  }
+});
+
 

@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
+  Ban,
   Calendar,
   Check,
   CheckCircle2,
@@ -22,12 +23,10 @@ import { SIGN_IN_ROLES, StaffRoleCode, getUserRoleByCode } from '../../utils/her
 import {
   StaffAccountRecord,
   buildConstrainedStaffEmail,
-  formatBirthDateLabel,
-  formatBirthDateTo8DigitPassword,
   formatCreatedDateLabel,
   formatProvisionedCredentialsNote,
+  generateTemporaryStaffPassword,
   getTodayDateInputValue,
-  validateStaffBirthDatePassword,
   validateStaffProvisionForm,
 } from '../../utils/staffProvisioning';
 import {
@@ -35,6 +34,8 @@ import {
   adminResetStaffMfa,
   fetchAdminStaffAccounts,
   provisionStaffAccountAsAdmin,
+  reissueStaffInviteAsAdmin,
+  revokeStaffInviteAsAdmin,
   updateStaffAccountAsAdmin,
 } from '../../services/userStorageService';
 
@@ -51,8 +52,9 @@ interface IssuedCredentialCard {
   name: string;
   email: string;
   role: StaffRoleCode;
-  birthDate?: string | null;
-  password: string;
+  temporaryPassword?: string;
+  inviteToken?: string;
+  inviteExpiresAt?: string;
   createdAt: string;
   actionLabel: string;
 }
@@ -77,9 +79,8 @@ export function AdminProvisioningPanel({
   const [showCreateForm, setShowCreateForm] = useState(true);
   const [staffName, setStaffName] = useState('');
   const [staffRole, setStaffRole] = useState<StaffRoleCode>('ACC');
-  const [staffBirthDate, setStaffBirthDate] = useState('');
   const [createdDate, setCreatedDate] = useState<string>(() => getTodayDateInputValue());
-  const [staffPassword, setStaffPassword] = useState('');
+  const [staffTempPassword, setStaffTempPassword] = useState('');
   const [showPassword, setShowPassword] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -91,16 +92,13 @@ export function AdminProvisioningPanel({
     accounts.map((a) => a.email),
   );
 
-  // Issued credentials banner
+  // Issued one-time credentials banner
   const [issuedCard, setIssuedCard] = useState<IssuedCredentialCard | null>(null);
   const [copiedNote, setCopiedNote] = useState(false);
 
   // Table filtering & inline edits
   const [roleFilter, setRoleFilter] = useState<'all' | StaffRoleCode>('all');
   const [roleDrafts, setRoleDrafts] = useState<Record<string, StaffRoleCode>>({});
-  const [resetEmailTarget, setResetEmailTarget] = useState<string | null>(null);
-  const [resetBirthDateInput, setResetBirthDateInput] = useState('');
-  const [resetPasswordInput, setResetPasswordInput] = useState('');
   const [rowBusyEmail, setRowBusyEmail] = useState<string | null>(null);
   const [rowNotice, setRowNotice] = useState<string | null>(null);
 
@@ -133,27 +131,9 @@ export function AdminProvisioningPanel({
     void loadAccounts();
   }, [loadAccounts]);
 
-  const handleBirthDateChange = (nextDob: string) => {
-    setStaffBirthDate(nextDob);
+  const handleGenerateTempPassword = () => {
     setFormError(null);
-    const derived = formatBirthDateTo8DigitPassword(nextDob);
-    if (derived) {
-      setStaffPassword(derived);
-    }
-  };
-
-  const handleSyncPasswordFromBirthDate = () => {
-    setFormError(null);
-    const derived = formatBirthDateTo8DigitPassword(staffBirthDate);
-    if (!derived) {
-      setFormError(
-        isVn
-          ? 'Vui lòng chọn ngày tháng năm sinh của nhân viên trước khi tạo mật khẩu.'
-          : 'Please enter the employee date of birth first.',
-      );
-      return;
-    }
-    setStaffPassword(derived);
+    setStaffTempPassword(generateTemporaryStaffPassword(14));
     setShowPassword(true);
   };
 
@@ -165,10 +145,9 @@ export function AdminProvisioningPanel({
     const validation = validateStaffProvisionForm({
       name: staffName,
       email: staffEmail,
-      birthDate: staffBirthDate,
-      password: staffPassword,
       role: staffRole,
       createdDate,
+      ...(staffTempPassword.trim() ? { temporaryPassword: staffTempPassword.trim() } : {}),
     });
     if (!validation.valid) {
       setFormError(validation.error ?? (isVn ? 'Thông tin chưa hợp lệ.' : 'Invalid account details.'));
@@ -180,9 +159,8 @@ export function AdminProvisioningPanel({
       const res = await provisionStaffAccountAsAdmin({
         name: staffName.trim(),
         email: staffEmail,
-        birthDate: staffBirthDate,
-        password: staffPassword,
         role: staffRole,
+        ...(staffTempPassword.trim() ? { temporaryPassword: staffTempPassword.trim() } : {}),
         createdDate,
       });
       setAccounts((prev) => [res.account, ...prev]);
@@ -190,15 +168,17 @@ export function AdminProvisioningPanel({
         name: res.account.name,
         email: staffEmail,
         role: res.account.role,
-        birthDate: res.account.birthDate ?? staffBirthDate,
-        password: staffPassword,
+        temporaryPassword: res.onboardingCredential?.temporaryPassword,
+        inviteToken: res.onboardingCredential?.inviteToken,
+        inviteExpiresAt: res.onboardingCredential?.expiresAt,
         createdAt: res.account.createdAt,
-        actionLabel: isVn ? 'Tài khoản mới đã sẵn sàng gửi nhân viên' : 'New staff login ready to share',
+        actionLabel: isVn
+          ? 'Tài khoản mới & mã mời 1 lần đã sẵn sàng (chỉ hiển thị 1 lần)'
+          : 'New staff one-time credential & invite ready (shown once)',
       });
       setCopiedNote(false);
       setStaffName('');
-      setStaffBirthDate('');
-      setStaffPassword('');
+      setStaffTempPassword('');
       setCreatedDate(getTodayDateInputValue());
     } catch (err) {
       if (
@@ -221,10 +201,13 @@ export function AdminProvisioningPanel({
         name: issuedCard.name,
         email: issuedCard.email,
         role: issuedCard.role,
-        birthDate: issuedCard.birthDate,
         createdAt: issuedCard.createdAt,
+        inviteExpiresAt: issuedCard.inviteExpiresAt,
       },
-      issuedCard.password,
+      {
+        temporaryPassword: issuedCard.temporaryPassword,
+        inviteToken: issuedCard.inviteToken,
+      },
       lang,
     );
     try {
@@ -271,41 +254,44 @@ export function AdminProvisioningPanel({
     }
   };
 
-  const handleResetPasswordSubmit = async (account: StaffAccountRecord) => {
-    const effectiveBirthDate = resetBirthDateInput || account.birthDate || '';
-    const dobCheck = validateStaffBirthDatePassword(resetPasswordInput, effectiveBirthDate);
-    if (!dobCheck.valid) {
-      setLoadError(
-        dobCheck.error ??
-          (isVn
-            ? 'Mật khẩu đặt lại phải là đúng 8 chữ số theo ngày tháng năm sinh của nhân viên.'
-            : 'Reset password must be the exact 8-digit DDMMYYYY birth date.'),
-      );
-      return;
-    }
+  const handleReissueInvite = async (account: StaffAccountRecord) => {
     setRowBusyEmail(account.email);
+    setRowNotice(null);
     setLoadError(null);
     try {
-      const res = await updateStaffAccountAsAdmin(account.email, {
-        password: resetPasswordInput,
-        birthDate: effectiveBirthDate,
-      });
+      const res = await reissueStaffInviteAsAdmin(account.email);
       setAccounts((prev) => prev.map((a) => (a.email === account.email ? res.account : a)));
       setIssuedCard({
         name: res.account.name,
         email: res.account.email,
         role: res.account.role,
-        birthDate: res.account.birthDate ?? effectiveBirthDate,
-        password: resetPasswordInput,
+        temporaryPassword: res.onboardingCredential?.temporaryPassword,
+        inviteToken: res.onboardingCredential?.inviteToken,
+        inviteExpiresAt: res.onboardingCredential?.expiresAt,
         createdAt: res.account.createdAt,
-        actionLabel: isVn ? 'Mật khẩu mới vừa được cập nhật theo ngày sinh' : 'Reset password updated from DOB',
+        actionLabel: isVn
+          ? 'Đã cấp lại mật khẩu tạm CSPRNG & mã mời 1 lần (24 giờ)'
+          : 'Reissued one-time CSPRNG password & 24h invite token',
       });
       setCopiedNote(false);
-      setResetEmailTarget(null);
-      setResetBirthDateInput('');
-      setResetPasswordInput('');
+      setRowNotice(res.message);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Không thể đặt lại mật khẩu.');
+      setLoadError(err instanceof Error ? err.message : 'Không thể cấp lại lời mời.');
+    } finally {
+      setRowBusyEmail(null);
+    }
+  };
+
+  const handleRevokeInvite = async (account: StaffAccountRecord) => {
+    setRowBusyEmail(account.email);
+    setRowNotice(null);
+    setLoadError(null);
+    try {
+      const res = await revokeStaffInviteAsAdmin(account.email);
+      setAccounts((prev) => prev.map((a) => (a.email === account.email ? res.account : a)));
+      setRowNotice(res.message);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Không thể thu hồi mã mời.');
     } finally {
       setRowBusyEmail(null);
     }
@@ -348,7 +334,7 @@ export function AdminProvisioningPanel({
             </h1>
             <p className="mt-1 text-sm text-slate-600">
               {isVn
-                ? 'Vui lòng xác thực lại phiên đăng nhập Quản trị viên (AD) để cấp tài khoản mới và quản lý mật khẩu nhân sự.'
+                ? 'Vui lòng xác thực lại phiên đăng nhập Quản trị viên (AD) để cấp tài khoản mới và quản lý mã mời nhân sự.'
                 : 'Please verify your Admin (AD) session to issue or update staff credentials.'}
             </p>
           </div>
@@ -416,12 +402,12 @@ export function AdminProvisioningPanel({
             <span>{isVn ? 'Quyền duy nhất của Admin (AD)' : 'Admin-Only Provisioning'}</span>
           </div>
           <h1 className="font-display mt-2 text-xl font-bold text-[#1E2545]">
-            {isVn ? 'Cấp tài khoản các vai trò nghiệp vụ' : 'Provision Operational Staff Accounts'}
+            {isVn ? 'Cấp tài khoản & mã mời kích hoạt 1 lần' : 'Provision Staff Accounts & One-Time Invites'}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
             {isVn
-              ? 'Nhân sự Kỹ thuật (KT), Kế toán (ACC), CSKH (CS), Tuyển dụng (HR) không cần tự đăng ký — chỉ cần đăng nhập bằng Email & Mật khẩu Admin cấp tại đây.'
-              : 'Staff roles (KT, ACC, CS, HR) do not self-register—they log in directly with credentials issued here.'}
+              ? 'Hệ thống sinh mật khẩu tạm ngẫu nhiên (CSPRNG) + mã mời 1 lần (hiệu lực 24h) và bắt buộc nhân sự đổi sang mật khẩu cá nhân ngay khi đăng nhập.'
+              : 'Generates one-time CSPRNG temporary password + 24h invite token with mandatory first-login password rotation.'}
           </p>
         </div>
 
@@ -456,14 +442,14 @@ export function AdminProvisioningPanel({
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display flex items-center gap-2 text-base font-bold text-[#1E2545]">
               <UserPlus className="h-4.5 w-4.5 text-[#2E3C96]" aria-hidden="true" />
-              <span>{isVn ? 'Tạo tài khoản & mật khẩu cho nhân viên' : 'Issue New Employee Login'}</span>
+              <span>{isVn ? 'Cấp tài khoản & thông tin kích hoạt 1 lần' : 'Issue New Employee Login'}</span>
             </h2>
             <span className="text-xs text-slate-500 tabular-nums">
               {isVn ? `${accounts.length} tài khoản đã cấp` : `${accounts.length} accounts`}
             </span>
           </div>
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
             <div>
               <label htmlFor="provision-staff-name" className="block text-xs font-semibold text-slate-700">
                 {isVn ? 'Họ và tên nhân viên' : 'Employee Name'}
@@ -477,27 +463,6 @@ export function AdminProvisioningPanel({
                 placeholder="Nguyễn Văn An"
                 className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8FAFF] px-3.5 py-2.5 text-sm text-[#1E2545] focus:border-[#4353C9] focus:bg-white focus:outline-none"
               />
-            </div>
-
-            <div>
-              <label htmlFor="provision-birth-date" className="block text-xs font-semibold text-slate-700">
-                {isVn ? 'Ngày tháng năm sinh' : 'Date of Birth'}
-              </label>
-              <div className="relative mt-1.5">
-                <Calendar
-                  className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-                  aria-hidden="true"
-                />
-                <input
-                  id="provision-birth-date"
-                  type="date"
-                  required
-                  max={getTodayDateInputValue()}
-                  value={staffBirthDate}
-                  onChange={(e) => handleBirthDateChange(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-[#F8FAFF] py-2.5 pr-3 pl-9 text-sm text-[#1E2545] focus:border-[#4353C9] focus:bg-white focus:outline-none"
-                />
-              </div>
             </div>
 
             <div>
@@ -571,36 +536,33 @@ export function AdminProvisioningPanel({
                   htmlFor="provision-staff-password"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  {isVn ? 'Mật khẩu cấp (8 số ngày sinh)' : 'Assigned Password (8-digit DOB)'}
+                  {isVn ? 'Mật khẩu tạm CSPRNG (tùy chọn — bỏ trống để máy chủ tự sinh)' : 'Temporary CSPRNG Password (optional)'}
                 </label>
                 <button
                   type="button"
-                  onClick={handleSyncPasswordFromBirthDate}
+                  onClick={handleGenerateTempPassword}
                   className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-[#2E3C96] hover:underline"
                 >
                   <Wand2 className="h-3 w-3" aria-hidden="true" />
-                  <span>{isVn ? 'Điền theo ngày sinh' : 'Fill from DOB'}</span>
+                  <span>{isVn ? 'Tạo ngẫu nhiên (CSPRNG)' : 'Generate CSPRNG'}</span>
                 </button>
               </div>
               <div className="relative mt-1.5">
                 <input
                   id="provision-staff-password"
                   type={showPassword ? 'text' : 'password'}
-                  inputMode="numeric"
-                  maxLength={8}
-                  required
-                  value={staffPassword}
+                  value={staffTempPassword}
                   onChange={(e) => {
-                    setStaffPassword(e.target.value);
+                    setStaffTempPassword(e.target.value);
                     setFormError(null);
                   }}
-                  placeholder={isVn ? 'VD: 03/02/1990 → 03021990' : 'e.g. 03021990 for 03/02/1990'}
+                  placeholder={isVn ? 'Bỏ trống để máy chủ tự sinh + kèm mã mời 1 lần' : 'Leave blank to auto-generate strong temporary credential'}
                   className="w-full rounded-xl border border-slate-200 bg-[#F8FAFF] py-2.5 pr-9 pl-3.5 font-mono text-sm text-[#1E2545] focus:border-[#4353C9] focus:bg-white focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Ẩn mật khẩu cấp' : 'Hiện mật khẩu cấp'}
+                  aria-label={showPassword ? 'Ẩn mật khẩu tạm' : 'Hiện mật khẩu tạm'}
                   className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-slate-400 hover:text-slate-700"
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -608,8 +570,8 @@ export function AdminProvisioningPanel({
               </div>
               <p className="mt-1 text-[11px] text-slate-500">
                 {isVn
-                  ? 'Ràng buộc: Đúng 8 số DDMMYYYY theo ngày sinh (VD: 03/02/1990 → 03021990). Nhân viên có thể tự đổi sau khi đăng nhập.'
-                  : 'Constraint: Exact 8 digits DDMMYYYY matching DOB (e.g. 03021990). Staff can self-change later in Settings.'}
+                  ? 'Cấm sử dụng ngày sinh (DDMMYYYY) hoặc chuỗi 8 chữ số. Nhân sự bắt buộc đổi mật khẩu ở lần đăng nhập đầu tiên.'
+                  : 'Birth-date / 8-digit numeric passwords are forbidden. First-login password change is mandatory.'}
               </p>
             </div>
           </div>
@@ -640,52 +602,55 @@ export function AdminProvisioningPanel({
                 className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#2E3C96] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#222D75] disabled:opacity-60"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-                <span>{isVn ? 'Cấp tài khoản' : 'Issue Account'}</span>
+                <span>{isVn ? 'Cấp tài khoản & Mã mời' : 'Issue Account & Invite'}</span>
               </button>
             </div>
           </div>
         </form>
       )}
 
-      {/* Issued Credentials Confirmation Card */}
+      {/* One-Time Issued Credentials Banner */}
       {issuedCard && (
         <div
           role="status"
           data-testid="issued-credentials-card"
           className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5"
         >
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
               <div>
                 <p className="text-sm font-bold text-emerald-950">{issuedCard.actionLabel}</p>
                 <p className="mt-1 text-xs text-emerald-900">
-                  {isVn ? 'Gửi thông tin này cho' : 'Share these login details with'}{' '}
+                  {isVn ? 'Bàn giao bảo mật 1 lần cho' : 'Deliver securely once to'}{' '}
                   <span className="font-semibold">{issuedCard.name}</span> —{' '}
                   {getUserRoleByCode(issuedCard.role).label} ({issuedCard.role}).{' '}
                   {isVn
-                    ? 'Nhân viên có thể tự đổi mật khẩu trong mục Cài đặt sau khi đăng nhập.'
-                    : 'Employee can self-change their password in Settings after signing in.'}
+                    ? 'Không lưu mật khẩu/mã mời dạng văn bản rõ trong danh sách hay audit log; nhân viên bắt buộc đổi mật khẩu ở lần đầu tiên.'
+                    : 'Credentials are shown once only; employee must set a personal password on first sign-in.'}
                 </p>
-                <div className="mt-2.5 flex flex-wrap gap-3 text-xs text-emerald-950">
+                <div className="mt-2.5 flex flex-wrap gap-2.5 text-xs text-emerald-950">
                   <span className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-mono">
                     Email: <strong>{issuedCard.email}</strong>
                   </span>
-                  {issuedCard.birthDate && (
-                    <span className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-medium tabular-nums">
-                      {isVn ? 'Ngày sinh:' : 'DOB:'}{' '}
-                      <strong>{formatBirthDateLabel(issuedCard.birthDate, lang)}</strong>
+                  {issuedCard.temporaryPassword && (
+                    <span className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-mono">
+                      {isVn ? 'MK tạm 1 lần:' : 'One-Time Temp PW:'}{' '}
+                      <strong>{issuedCard.temporaryPassword}</strong>
                     </span>
                   )}
-                  <span className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-mono">
-                    {isVn ? 'Mật khẩu:' : 'Password:'} <strong>{issuedCard.password}</strong>
-                  </span>
-                  <span className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-semibold">
-                    {issuedCard.role} — {getUserRoleByCode(issuedCard.role).label}
-                  </span>
-                  <span className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-medium tabular-nums">
-                    {isVn ? 'Ngày tạo:' : 'Created:'} {formatCreatedDateLabel(issuedCard.createdAt, lang)}
-                  </span>
+                  {issuedCard.inviteToken && (
+                    <span className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-mono break-all">
+                      {isVn ? 'Mã mời 1 lần:' : 'Invite Token:'}{' '}
+                      <strong>{issuedCard.inviteToken}</strong>
+                    </span>
+                  )}
+                  {issuedCard.inviteExpiresAt && (
+                    <span className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-medium tabular-nums">
+                      {isVn ? 'Hết hạn:' : 'Expires:'}{' '}
+                      {new Date(issuedCard.inviteExpiresAt).toLocaleString(isVn ? 'vi-VN' : 'en-US')}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -706,8 +671,8 @@ export function AdminProvisioningPanel({
                     ? 'Đã sao chép'
                     : 'Copied'
                   : isVn
-                    ? 'Sao chép thông tin đăng nhập'
-                    : 'Copy Credentials'}
+                    ? 'Sao chép thông tin 1 lần'
+                    : 'Copy One-Time Credentials'}
               </span>
             </button>
           </div>
@@ -779,13 +744,13 @@ export function AdminProvisioningPanel({
               </p>
             </div>
           ) : (
-            <table className="w-full min-w-[680px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                   <th className="py-2.5 pr-3">{isVn ? 'Mã TK' : 'Code'}</th>
                   <th className="py-2.5 pr-4">{isVn ? 'Nhân sự & Email đăng nhập' : 'Employee & Login Email'}</th>
                   <th className="py-2.5 pr-4">{isVn ? 'Vai trò nghiệp vụ' : 'Assigned Role'}</th>
-                  <th className="py-2.5 pr-4">{isVn ? 'Ngày sinh' : 'DOB'}</th>
+                  <th className="py-2.5 pr-4">{isVn ? 'Kích hoạt / Mật khẩu' : 'Activation / Rotation'}</th>
                   <th className="py-2.5 pr-4">{isVn ? 'Ngày tạo' : 'Created'}</th>
                   <th className="py-2.5 pr-4">MFA</th>
                   <th className="py-2.5 pr-4">{isVn ? 'Trạng thái' : 'Status'}</th>
@@ -807,52 +772,6 @@ export function AdminProvisioningPanel({
                       <td className="py-3 pr-4">
                         <p className="font-semibold text-[#1E2545]">{account.name}</p>
                         <p className="text-xs text-slate-500">{account.email}</p>
-                        {resetEmailTarget === account.email && (
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <input
-                              type="date"
-                              max={getTodayDateInputValue()}
-                              value={resetBirthDateInput}
-                              onChange={(e) => {
-                                const nextDob = e.target.value;
-                                setResetBirthDateInput(nextDob);
-                                const derived = formatBirthDateTo8DigitPassword(nextDob);
-                                if (derived) setResetPasswordInput(derived);
-                              }}
-                              aria-label={isVn ? `Ngày sinh của ${account.email}` : `DOB for ${account.email}`}
-                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-[#1E2545] focus:border-[#4353C9] focus:outline-none"
-                            />
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={8}
-                              value={resetPasswordInput}
-                              onChange={(e) => setResetPasswordInput(e.target.value)}
-                              placeholder={isVn ? '8 số ngày sinh (DDMMYYYY)' : '8-digit DOB'}
-                              aria-label={isVn ? `Mật khẩu mới cho ${account.email}` : `New password for ${account.email}`}
-                              className="w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-xs text-[#1E2545] focus:border-[#4353C9] focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleResetPasswordSubmit(account)}
-                              className="cursor-pointer rounded-lg bg-[#2E3C96] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#222D75]"
-                            >
-                              {isVn ? 'Lưu MK' : 'Save'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setResetEmailTarget(null);
-                                setResetBirthDateInput('');
-                                setResetPasswordInput('');
-                              }}
-                              className="cursor-pointer text-[11px] font-medium text-slate-500 hover:text-slate-800"
-                            >
-                              {isVn ? 'Hủy' : 'Cancel'}
-                            </button>
-                          </div>
-                        )}
                       </td>
                       <td className="py-3 pr-4">
                         <div className="flex items-center gap-2">
@@ -886,8 +805,24 @@ export function AdminProvisioningPanel({
                           )}
                         </div>
                       </td>
-                      <td className="py-3 pr-4 text-xs font-medium text-slate-600 tabular-nums">
-                        {formatBirthDateLabel(account.birthDate, lang)}
+                      <td className="py-3 pr-4 text-xs">
+                        <div className="flex flex-col gap-1">
+                          {account.mustChangePassword ? (
+                            <span className="inline-flex w-fit items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                              {isVn ? 'Bắt buộc đổi MK' : 'Must Rotate PW'}
+                            </span>
+                          ) : (
+                            <span className="inline-flex w-fit items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                              {isVn ? 'Đã đặt MK riêng' : 'Rotated'}
+                            </span>
+                          )}
+                          {account.inviteStatus && (
+                            <span className="text-[11px] text-slate-500">
+                              {isVn ? 'Mời:' : 'Invite:'}{' '}
+                              <span className="font-semibold">{account.inviteStatus}</span>
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 pr-4 text-xs font-medium text-slate-600 tabular-nums">
                         {formatCreatedDateLabel(account.createdAt, lang)}
@@ -927,21 +862,29 @@ export function AdminProvisioningPanel({
                         </span>
                       </td>
                       <td className="py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => {
-                              const existingDob = account.birthDate ?? '';
-                              setResetEmailTarget(account.email);
-                              setResetBirthDateInput(existingDob);
-                              setResetPasswordInput(formatBirthDateTo8DigitPassword(existingDob));
-                            }}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <KeyRound className="h-3 w-3" aria-hidden="true" />
-                            <span>{isVn ? 'Đặt lại MK' : 'Reset'}</span>
-                          </button>
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {!account.isBootstrapAdmin && account.status === 'active' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleReissueInvite(account)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <KeyRound className="h-3 w-3" aria-hidden="true" />
+                              <span>{isVn ? 'Cấp lại mời' : 'Reissue'}</span>
+                            </button>
+                          )}
+                          {account.inviteStatus === 'pending' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleRevokeInvite(account)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                            >
+                              <Ban className="h-3 w-3" aria-hidden="true" />
+                              <span>{isVn ? 'Thu hồi' : 'Revoke'}</span>
+                            </button>
+                          )}
                           {account.mfaEnabled && (
                             <button
                               type="button"

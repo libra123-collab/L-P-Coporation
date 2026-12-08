@@ -28,7 +28,7 @@ import {
   formatDynamicScheduleDateLabel,
   getRecordStatusLabel,
 } from '../../utils/dashboardLocale';
-import { USER_ROLES, UserRoleCode } from '../../utils/heroData';
+import { AuthUser, USER_ROLES, UserRoleCode } from '../../utils/heroData';
 import {
   AdminDbDiagnostics,
   DualDbHealthReport,
@@ -85,6 +85,7 @@ interface RoleModuleViewProps {
     next: DashboardSettingsState,
   ) => Promise<{ saved: boolean; settings: DashboardSettingsState; message: string }>;
   onUpdateMfaStatus?: (mfaEnabled: boolean, mfaVerified: boolean) => void;
+  onPasswordRotated?: (updatedUser?: AuthUser) => void;
   onLoadSamplePreview: () => void;
   onExitSamplePreview?: () => void;
   onRequestAdminSignIn?: () => void;
@@ -118,6 +119,7 @@ export function RoleModuleView({
   onAddRecord,
   onSaveSettings,
   onUpdateMfaStatus,
+  onPasswordRotated,
   onLoadSamplePreview,
   onExitSamplePreview,
   onRequestAdminSignIn,
@@ -413,8 +415,8 @@ export function RoleModuleView({
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
                   {isVn
-                    ? 'Nếu bạn đang đăng nhập bằng mật khẩu cấp 8 số theo ngày sinh, bạn có thể tự đổi sang mật khẩu riêng có chữ cái và chữ số tại đây.'
-                    : 'If you signed in with your initial 8-digit DOB password, you can update it here to a personal password with letters and digits.'}
+                    ? 'Đổi sang mật khẩu cá nhân mạnh (tối thiểu 8 ký tự gồm chữ cái và chữ số; không dùng ngày sinh hoặc chuỗi 8 chữ số).'
+                    : 'Update to a strong personal password (at least 8 characters with letters and digits; DOB or 8-digit numbers are rejected).'}
                 </p>
               </div>
               <button
@@ -448,6 +450,7 @@ export function RoleModuleView({
                   currentPassword: currentPasswordInput,
                   newPassword: newPasswordInput,
                   confirmPassword: confirmPasswordInput,
+                  email: userEmail,
                   lang,
                 });
                 if (!check.valid) {
@@ -467,6 +470,7 @@ export function RoleModuleView({
                   setCurrentPasswordInput('');
                   setNewPasswordInput('');
                   setConfirmPasswordInput('');
+                  onPasswordRotated?.(res.user);
                 } catch (err) {
                   setPasswordChangeError(
                     err instanceof Error
@@ -495,7 +499,7 @@ export function RoleModuleView({
                     setPasswordChangeError(null);
                     setPasswordChangeSuccess(null);
                   }}
-                  placeholder={isVn ? 'VD: 03021990' : 'Current password'}
+                  placeholder={isVn ? 'Nhập mật khẩu hiện tại' : 'Current password'}
                   className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8FAFF] px-3.5 py-2.5 text-sm text-[#1E2545] focus:border-[#4353C9] focus:bg-white focus:outline-none"
                 />
               </div>

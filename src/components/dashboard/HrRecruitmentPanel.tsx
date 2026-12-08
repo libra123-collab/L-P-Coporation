@@ -10,11 +10,8 @@ import {
   Users,
 } from 'lucide-react';
 import type { DashboardLang } from '../../utils/dashboardLocale';
-import type { UserRoleCode } from '../../utils/heroData';
-import {
-  formatBirthDateTo8DigitPassword,
-  getTodayDateInputValue,
-} from '../../utils/staffProvisioning';
+import type { StaffRoleCode, UserRoleCode } from '../../utils/heroData';
+import { formatProvisionedCredentialsNote } from '../../utils/staffProvisioning';
 import {
   HrApplicationItem,
   HrInterviewItem,
@@ -68,13 +65,21 @@ export function HrRecruitmentPanel({ role, lang, mode }: HrRecruitmentPanelProps
   const [ivStart, setIvStart] = useState('');
   const [ivEnd, setIvEnd] = useState('');
 
-  // Onboarding Proposal (HR) & Approval Password (AD)
+  // Onboarding Proposal (HR) & One-Time Approval Credential (AD)
   const [onbName, setOnbName] = useState('');
   const [onbRole, setOnbRole] = useState<'ACC' | 'CS' | 'KT' | 'HR'>('KT');
   const [onbEmail, setOnbEmail] = useState('');
   const [onbPos, setOnbPos] = useState('Kỹ sư hệ thống');
-  const [adBirthDates, setAdBirthDates] = useState<Record<string, string>>({});
-  const [adPasswords, setAdPasswords] = useState<Record<string, string>>({});
+  const [adTempPasswords, setAdTempPasswords] = useState<Record<string, string>>({});
+  const [issuedHandoff, setIssuedHandoff] = useState<{
+    approvalId: string;
+    name: string;
+    email: string;
+    role: StaffRoleCode;
+    temporaryPassword: string;
+    inviteToken: string;
+    expiresAt: string;
+  } | null>(null);
 
   const loadHr = useCallback(async () => {
     setLoading(true);
@@ -231,6 +236,53 @@ export function HrRecruitmentPanel({ role, lang, mode }: HrRecruitmentPanelProps
         <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{notice}</span>
+        </div>
+      )}
+
+      {issuedHandoff && (
+        <div
+          role="status"
+          data-testid="hr-issued-credential-card"
+          className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 text-xs text-emerald-950"
+        >
+          <p className="font-bold">
+            {isVn
+              ? `Thông tin kích hoạt 1 lần cho ${issuedHandoff.name} (${issuedHandoff.approvalId})`
+              : `One-Time Activation Credential for ${issuedHandoff.name}`}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <span className="rounded border border-emerald-200 bg-white px-2 py-1 font-mono">
+              Email: <strong>{issuedHandoff.email}</strong>
+            </span>
+            <span className="rounded border border-emerald-200 bg-white px-2 py-1 font-mono">
+              {isVn ? 'MK tạm:' : 'Temp PW:'} <strong>{issuedHandoff.temporaryPassword}</strong>
+            </span>
+            <span className="rounded border border-emerald-200 bg-white px-2 py-1 font-mono break-all">
+              {isVn ? 'Mã mời 1 lần:' : 'Invite Token:'} <strong>{issuedHandoff.inviteToken}</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const text = formatProvisionedCredentialsNote(
+                {
+                  name: issuedHandoff.name,
+                  email: issuedHandoff.email,
+                  role: issuedHandoff.role,
+                  inviteExpiresAt: issuedHandoff.expiresAt,
+                },
+                {
+                  temporaryPassword: issuedHandoff.temporaryPassword,
+                  inviteToken: issuedHandoff.inviteToken,
+                },
+                lang,
+              );
+              void navigator.clipboard?.writeText(text);
+            }}
+            className="mt-2.5 cursor-pointer rounded-lg border border-emerald-300 bg-white px-3 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+          >
+            {isVn ? 'Sao chép thông tin 1 lần' : 'Copy One-Time Credentials'}
+          </button>
         </div>
       )}
 
@@ -601,51 +653,60 @@ export function HrRecruitmentPanel({ role, lang, mode }: HrRecruitmentPanelProps
                     {role === 'AD' && onb.status === 'PENDING' && (
                       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2.5">
                         <input
-                          type="date"
-                          max={getTodayDateInputValue()}
-                          value={adBirthDates[onb.approvalId] ?? ''}
-                          onChange={(e) => {
-                            const dob = e.target.value;
-                            setAdBirthDates((prev) => ({ ...prev, [onb.approvalId]: dob }));
-                            const derived = formatBirthDateTo8DigitPassword(dob);
-                            if (derived) {
-                              setAdPasswords((prev) => ({ ...prev, [onb.approvalId]: derived }));
-                            }
-                          }}
-                          aria-label={isVn ? `Ngày sinh của ${onb.name}` : `DOB for ${onb.name}`}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
-                        />
-                        <input
                           type="text"
-                          inputMode="numeric"
-                          maxLength={8}
-                          value={adPasswords[onb.approvalId] ?? ''}
+                          value={adTempPasswords[onb.approvalId] ?? ''}
                           onChange={(e) =>
-                            setAdPasswords((prev) => ({ ...prev, [onb.approvalId]: e.target.value }))
+                            setAdTempPasswords((prev) => ({
+                              ...prev,
+                              [onb.approvalId]: e.target.value,
+                            }))
                           }
-                          placeholder={isVn ? '8 số ngày sinh (VD: 03021990)' : '8-digit DOB (DDMMYYYY)'}
-                          className="min-w-[200px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs"
+                          placeholder={
+                            isVn
+                              ? 'MK tạm CSPRNG (bỏ trống để tự sinh + mã mời 1 lần)'
+                              : 'Optional temp password (blank = auto-CSPRNG)'
+                          }
+                          className="min-w-[240px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs"
                         />
                         <button
                           type="button"
                           disabled={busyId === onb.approvalId}
                           onClick={() =>
                             void runAction(onb.approvalId, async () => {
-                              await decideHrOnboarding(onb.approvalId, {
+                              const customPw = (adTempPasswords[onb.approvalId] ?? '').trim();
+                              const res = await decideHrOnboarding(onb.approvalId, {
                                 decision: 'APPROVED',
-                                birthDate: adBirthDates[onb.approvalId] ?? '',
-                                password: adPasswords[onb.approvalId] ?? '',
+                                ...(customPw ? { temporaryPassword: customPw } : {}),
                               });
+                              if (res.onboardingCredential) {
+                                const resolvedRole: StaffRoleCode =
+                                  onb.targetRole === 'AD' ||
+                                  onb.targetRole === 'ACC' ||
+                                  onb.targetRole === 'CS' ||
+                                  onb.targetRole === 'KT' ||
+                                  onb.targetRole === 'HR'
+                                    ? onb.targetRole
+                                    : 'KT';
+                                setIssuedHandoff({
+                                  approvalId: onb.approvalId,
+                                  name: onb.name,
+                                  email: res.onboardingApproval.provisionedEmail || onb.suggestedEmail,
+                                  role: resolvedRole,
+                                  temporaryPassword: res.onboardingCredential.temporaryPassword,
+                                  inviteToken: res.onboardingCredential.inviteToken,
+                                  expiresAt: res.onboardingCredential.expiresAt,
+                                });
+                              }
                               setNotice(
                                 isVn
-                                  ? `Admin đã duyệt onboarding ${onb.approvalId} và tạo tài khoản ${onb.suggestedEmail} (chưa gán dự án).`
+                                  ? `Admin đã duyệt onboarding ${onb.approvalId} và tạo tài khoản ${onb.suggestedEmail} (chưa gán dự án, bắt buộc đổi mật khẩu lần đầu).`
                                   : `Approved onboarding ${onb.approvalId}.`,
                               );
                             })
                           }
                           className="cursor-pointer rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white"
                         >
-                          {isVn ? 'AD Phê duyệt & Cấp TK' : 'Approve & Provision'}
+                          {isVn ? 'AD Phê duyệt & Cấp mã mời 1 lần' : 'Approve & Issue Invite'}
                         </button>
                         <button
                           type="button"

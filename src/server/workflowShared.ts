@@ -59,12 +59,23 @@ export interface WorkflowRouteDeps {
     name: string;
     email: string;
     role: 'AD' | 'ACC' | 'CS' | 'KT' | 'HR';
-    birthDate?: string;
-    password: string;
+    temporaryPassword?: string;
     departmentId?: string | null;
     position?: string | null;
     createdByEmail: string;
-  }) => Promise<{ userId: string; code: string; email: string; role: string }>;
+  }) => Promise<{
+    userId: string;
+    code: string;
+    email: string;
+    role: string;
+    onboardingCredential: {
+      temporaryPassword: string;
+      inviteToken: string;
+      expiresAt: string;
+      mustChangePassword: boolean;
+      singleUse: boolean;
+    };
+  }>;
   webhookSecrets?: Record<string, string>;
   scannerWebhookSecret?: string;
   documentStorageDir?: string;

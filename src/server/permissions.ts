@@ -64,9 +64,11 @@ export interface DocumentGrantCheck {
 export interface ResourceAccessContext {
   customerId?: string;
   csAssigneeId?: string | null;
+  delegatedCsIds?: string[];
   assessmentEngineerId?: string | null;
   projectLeadId?: string | null;
   activeProjectMemberIds?: string[];
+  ticketHasProject?: boolean;
   requesterId?: string | null;
   documentCategory?: 'technical' | 'customer_input' | 'deliverable' | 'financial_voucher' | 'hr_candidate';
   documentScanStatus?: 'PENDING_SCAN' | 'SAFE' | 'REJECTED' | 'INFECTED' | 'FAILED';
@@ -96,6 +98,13 @@ function isGrantActive(grant: DocumentGrantCheck | null | undefined, actorId: st
   return grant.actions.includes(requiredAction) || grant.actions.includes('*');
 }
 
+function isCsWithinScope(userId: string, ctx: ResourceAccessContext): boolean {
+  if (!ctx.csAssigneeId) return true; // Unclaimed queue
+  if (ctx.csAssigneeId === userId) return true;
+  if (Array.isArray(ctx.delegatedCsIds) && ctx.delegatedCsIds.includes(userId)) return true;
+  return false;
+}
+
 export function authorizeAction(
   actor: AuthActor,
   action: PermissionAction,
@@ -103,7 +112,7 @@ export function authorizeAction(
 ): AuthorizationDecision {
   const { role, userId } = actor;
   const isCustomerOwner = role === 'KH' && ctx.customerId === userId;
-  const isAssignedCs = role === 'CS' && ctx.csAssigneeId === userId;
+  const isAssignedOrUnclaimedCs = role === 'CS' && isCsWithinScope(userId, ctx);
   const isAssignedEngineer = role === 'KT' && ctx.assessmentEngineerId === userId;
   const isActiveProjectMember =
     role === 'KT' &&
@@ -111,12 +120,11 @@ export function authorizeAction(
       Boolean(ctx.activeProjectMemberIds && ctx.activeProjectMemberIds.includes(userId)));
 
   // HR absolute boundary against customer & technical project data (Section B & AT-05)
-  if (
-    role === 'HR' &&
-    !action.startsWith('hr:') &&
-    action !== 'admin:audit_read'
-  ) {
-    return deny('Vai trò Nhân sự (HR) không được phép truy cập yêu cầu, đơn hàng, tài chính hoặc tài liệu khách hàng.');
+  if (role === 'HR' && !action.startsWith('hr:')) {
+    return deny(
+      'Vai trò Nhân sự (HR) không được phép truy cập yêu cầu, đơn hàng, tài chính, ticket hoặc tài liệu khách hàng.',
+      'FORBIDDEN_HR_BOUNDARY',
+    );
   }
 
   switch (action) {
@@ -124,8 +132,13 @@ export function authorizeAction(
       return role === 'KH' ? allow() : deny('Chỉ Khách hàng (KH) mới tạo yêu cầu dịch vụ mới.');
 
     case 'service_request:read':
-      if (role === 'AD' || role === 'CS') return allow();
+      if (role === 'AD') return allow();
       if (isCustomerOwner) return allow();
+      if (role === 'CS') {
+        return isAssignedOrUnclaimedCs
+          ? allow()
+          : deny('Hồ sơ yêu cầu này đang thuộc phạm vi xử lý của CS khác.');
+      }
       if (isAssignedEngineer) return allow();
       return deny('Bạn không có quyền xem hồ sơ yêu cầu này.');
 
@@ -138,15 +151,25 @@ export function authorizeAction(
     case 'service_request:reject':
       if (role === 'AD') return allow();
       if (role === 'CS') {
-        if (action === 'service_request:claim' || !ctx.csAssigneeId || isAssignedCs) return allow();
-        return deny('Yêu cầu này đã được CS khác tiếp nhận xử lý.');
+        if (action === 'service_request:claim') {
+          return !ctx.csAssigneeId || ctx.csAssigneeId === userId
+            ? allow()
+            : deny('Yêu cầu này đã được CS khác tiếp nhận xử lý.');
+        }
+        return isAssignedOrUnclaimedCs
+          ? allow()
+          : deny('Yêu cầu này đã được CS khác tiếp nhận xử lý.');
       }
       return deny('Chỉ CS hoặc AD được phép tiếp nhận/xác minh yêu cầu.');
 
     case 'assessment:assign':
-      return role === 'AD' || role === 'CS'
-        ? allow()
-        : deny('Chỉ AD hoặc CS được phép phân công Kỹ thuật đánh giá.');
+      if (role === 'AD') return allow();
+      if (role === 'CS') {
+        return isAssignedOrUnclaimedCs
+          ? allow()
+          : deny('Yêu cầu này đang thuộc phạm vi phụ trách của CS khác.');
+      }
+      return deny('Chỉ AD hoặc CS phụ trách được phép phân công Kỹ thuật đánh giá.');
 
     case 'assessment:evaluate':
       if (role === 'KT' && isAssignedEngineer) return allow();
@@ -154,9 +177,13 @@ export function authorizeAction(
 
     case 'quote:create':
     case 'quote:send':
-      return role === 'CS' || role === 'AD'
-        ? allow()
-        : deny('Chỉ CS hoặc AD được phép lập và gửi báo giá.');
+      if (role === 'AD') return allow();
+      if (role === 'CS') {
+        return isAssignedOrUnclaimedCs
+          ? allow()
+          : deny('Chỉ CS được giao hoặc Admin mới được lập và gửi báo giá cho hồ sơ này.');
+      }
+      return deny('Chỉ CS phụ trách hoặc AD được phép lập và gửi báo giá.');
 
     case 'quote:decide':
       return isCustomerOwner
@@ -295,7 +322,6 @@ export function authorizeAction(
       if (role === 'ACC') {
         return deny('Kế toán (ACC) bị chặn tải tệp kỹ thuật/đồ án.');
       }
-      // Explicit active grant ALWAYS works for authorized scopes; customer owner can always download own input files
       if (isCustomerOwner && ctx.documentCategory === 'customer_input') return allow();
       if (isGrantActive(ctx.grant, userId, 'download')) {
         return allow();
@@ -315,15 +341,35 @@ export function authorizeAction(
 
     case 'ticket:read':
     case 'ticket:reply_public':
-      if (role === 'AD' || role === 'CS') return allow();
+      if (role === 'AD') return allow();
+      if (role === 'CS') {
+        return isAssignedOrUnclaimedCs
+          ? allow()
+          : deny('Ticket hỗ trợ này đang được nhân viên CS khác phụ trách.');
+      }
       if (isCustomerOwner) return allow();
-      if (isActiveProjectMember) return allow();
+      if (ctx.ticketHasProject && isActiveProjectMember) return allow();
+      if (role === 'ACC') {
+        return deny('Kế toán (ACC) không thuộc phạm vi xử lý ticket hỗ trợ khách hàng.');
+      }
       return deny('Bạn không có quyền truy cập ticket hỗ trợ này.');
 
     case 'ticket:reply_internal':
-      return role === 'AD' || role === 'CS' || role === 'KT' || role === 'ACC'
-        ? allow()
-        : deny('Ghi chú nội bộ chỉ dành cho nhân sự nội bộ.');
+      if (role === 'AD') return allow();
+      if (role === 'CS') {
+        return isAssignedOrUnclaimedCs
+          ? allow()
+          : deny('Ticket hỗ trợ này đang được nhân viên CS khác phụ trách.');
+      }
+      if (role === 'KT') {
+        return ctx.ticketHasProject && isActiveProjectMember
+          ? allow()
+          : deny('Kỹ thuật (KT) chỉ được ghi chú nội bộ trên ticket liên kết với dự án đang tham gia.');
+      }
+      if (role === 'ACC') {
+        return deny('Kế toán (ACC) không có quyền ghi chú nội bộ trên ticket hỗ trợ.');
+      }
+      return deny('Chỉ nhân sự thuộc phạm vi xử lý hợp lệ mới được ghi chú nội bộ.');
 
     case 'hr:manage':
       return role === 'HR' || role === 'AD'

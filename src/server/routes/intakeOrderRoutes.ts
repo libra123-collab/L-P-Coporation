@@ -418,6 +418,13 @@ export function createIntakeOrderRouter(deps: WorkflowRouteDeps): Router {
       const filter: Record<string, unknown> = {};
       if (actor.role === 'KH') {
         filter.customerId = actor.userId;
+      } else if (actor.role === 'CS') {
+        filter.$or = [
+          { csAssigneeId: null },
+          { csAssigneeId: { $exists: false } },
+          { csAssigneeId: actor.userId },
+          { delegatedCsIds: actor.userId },
+        ];
       } else if (actor.role === 'KT') {
         const assignedAssessments = await db
           .collection<{ requestId: string }>(COLLECTIONS.technicalAssessments)
@@ -466,6 +473,7 @@ export function createIntakeOrderRouter(deps: WorkflowRouteDeps): Router {
         requestId: string;
         customerId: string;
         csAssigneeId?: string | null;
+        delegatedCsIds?: string[];
       }>(COLLECTIONS.serviceRequests).findOne({ requestId });
 
       if (!doc) {
@@ -485,6 +493,7 @@ export function createIntakeOrderRouter(deps: WorkflowRouteDeps): Router {
         !enforcePermission(req, res, deps, 'service_request:read', {
           customerId: doc.customerId,
           csAssigneeId: doc.csAssigneeId ?? null,
+          delegatedCsIds: doc.delegatedCsIds,
           assessmentEngineerId,
         })
       ) {
@@ -845,6 +854,7 @@ export function createIntakeOrderRouter(deps: WorkflowRouteDeps): Router {
         requestCode: string;
         customerId: string;
         csAssigneeId: string | null;
+        delegatedCsIds?: string[];
         status: ServiceRequestState;
         version: number;
       }>(COLLECTIONS.serviceRequests).findOne({ requestId });
@@ -856,6 +866,7 @@ export function createIntakeOrderRouter(deps: WorkflowRouteDeps): Router {
         !enforcePermission(req, res, deps, 'service_request:verify', {
           customerId: existing.customerId,
           csAssigneeId: existing.csAssigneeId,
+          delegatedCsIds: existing.delegatedCsIds,
         })
       ) {
         return;
@@ -1143,7 +1154,36 @@ export function createIntakeOrderRouter(deps: WorkflowRouteDeps): Router {
       }
       const { db } = await deps.requireMongoDb();
       const filter: Record<string, unknown> = {};
-      if (actor.role === 'KH') filter.customerId = actor.userId;
+      if (actor.role === 'KH') {
+        filter.customerId = actor.userId;
+      } else if (actor.role === 'CS') {
+        const scopedRequests = await db
+          .collection<{ requestId: string }>(COLLECTIONS.serviceRequests)
+          .find({
+            $or: [
+              { csAssigneeId: null },
+              { csAssigneeId: { $exists: false } },
+              { csAssigneeId: actor.userId },
+              { delegatedCsIds: actor.userId },
+            ],
+          })
+          .limit(300)
+          .toArray();
+        const allowedRequestIds = scopedRequests.map((r) => r.requestId);
+        filter.$or = [
+          { createdBy: actor.userId },
+          { requestId: { $in: allowedRequestIds } },
+        ];
+      } else if (actor.role === 'KT') {
+        const assignedAssessments = await db
+          .collection<{ requestId: string }>(COLLECTIONS.technicalAssessments)
+          .find({ engineerId: actor.userId })
+          .limit(200)
+          .toArray();
+        filter.requestId = { $in: Array.from(new Set(assignedAssessments.map((a) => a.requestId))) };
+      } else if (actor.role === 'ACC') {
+        filter.status = 'ACCEPTED';
+      }
 
       const quotes = await db
         .collection(COLLECTIONS.quotes)
@@ -1190,12 +1230,28 @@ export function createIntakeOrderRouter(deps: WorkflowRouteDeps): Router {
 
       const { db } = await deps.requireMongoDb();
       const [serviceReq, assessment] = await Promise.all([
-        db.collection<{ requestId: string; customerId: string; status: string }>(COLLECTIONS.serviceRequests).findOne({ requestId }),
+        db.collection<{
+          requestId: string;
+          customerId: string;
+          csAssigneeId?: string | null;
+          delegatedCsIds?: string[];
+          status: string;
+        }>(COLLECTIONS.serviceRequests).findOne({ requestId }),
         db.collection<{ assessmentId: string; requestId: string; status: string }>(COLLECTIONS.technicalAssessments).findOne({ assessmentId, requestId }),
       ]);
 
       if (!serviceReq || !assessment || assessment.status !== 'FEASIBLE') {
         deps.sendApiError(req, res, 409, 'ASSESSMENT_NOT_FEASIBLE', 'Chỉ được lập báo giá dựa trên technical assessment có kết luận FEASIBLE.');
+        return;
+      }
+
+      if (
+        !enforcePermission(req, res, deps, 'quote:create', {
+          customerId: serviceReq.customerId,
+          csAssigneeId: serviceReq.csAssigneeId ?? null,
+          delegatedCsIds: serviceReq.delegatedCsIds,
+        })
+      ) {
         return;
       }
 
@@ -1286,6 +1342,8 @@ export function createIntakeOrderRouter(deps: WorkflowRouteDeps): Router {
       const { db } = await deps.requireMongoDb();
       const quote = await db.collection<{
         quoteId: string;
+        requestId: string;
+        customerId: string;
         status: QuoteState;
         requiresExceptionApproval: boolean;
         exceptionApproved: boolean;
@@ -1294,6 +1352,20 @@ export function createIntakeOrderRouter(deps: WorkflowRouteDeps): Router {
       }>(COLLECTIONS.quotes).findOne({ quoteId });
       if (!quote) {
         deps.sendApiError(req, res, 404, 'QUOTE_NOT_FOUND', 'Không tìm thấy báo giá.');
+        return;
+      }
+      const serviceReq = await db.collection<{
+        requestId: string;
+        csAssigneeId?: string | null;
+        delegatedCsIds?: string[];
+      }>(COLLECTIONS.serviceRequests).findOne({ requestId: quote.requestId });
+      if (
+        !enforcePermission(req, res, deps, 'quote:send', {
+          customerId: quote.customerId,
+          csAssigneeId: serviceReq?.csAssigneeId ?? null,
+          delegatedCsIds: serviceReq?.delegatedCsIds,
+        })
+      ) {
         return;
       }
 

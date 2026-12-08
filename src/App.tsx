@@ -382,6 +382,17 @@ export default function App() {
     });
   };
 
+  const handlePasswordRotated = (updatedUser?: AuthUser) => {
+    setAuthUser((prev) => {
+      if (!prev) return prev;
+      const next = updatedUser
+        ? { ...prev, ...updatedUser, mustChangePassword: false }
+        : { ...prev, mustChangePassword: false };
+      authUserRef.current = next;
+      return next;
+    });
+  };
+
   const handleSignOut = () => {
     setAuthUser(null);
     authUserRef.current = null;
@@ -422,6 +433,7 @@ export default function App() {
               storageStatus={storageStatus}
               onUpdateUserName={handleUpdateUserName}
               onUpdateMfaStatus={handleUpdateMfaStatus}
+              onPasswordRotated={handlePasswordRotated}
               onRequestAdminSignIn={() => openGetStarted('signin')}
               onBackToWebsite={() => navigateTo('home')}
               onSignOut={handleSignOut}

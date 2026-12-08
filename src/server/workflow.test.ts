@@ -268,33 +268,50 @@ async function setupWorkflowHarness() {
       token: adClaim.raw.token as string,
     };
 
-    // Helper to provision & sign in staff (enforcing 8-digit DDMMYYYY DOB initial password)
-    async function createStaff(name: string, email: string, role: 'CS' | 'KT' | 'ACC' | 'HR'): Promise<ActorSession> {
-      const prov = await apiJson<{ account: { userId: string } }>(
+    // Helper to provision & activate staff via Stage 1 invite flow (CSPRNG + accept-invite)
+    async function createStaff(
+      name: string,
+      email: string,
+      role: 'CS' | 'KT' | 'ACC' | 'HR',
+    ): Promise<ActorSession> {
+      const prov = await apiJson<{
+        account: { userId: string };
+        onboardingCredential?: { temporaryPassword?: string; inviteToken?: string };
+      }>(
         baseUrl,
         'POST',
         '/api/admin/staff-accounts',
         ad.token,
-        { name, email, role, birthDate: '1990-02-03', password: '03021990' },
+        { name, email, role },
       );
       assert.equal(prov.status, 201, `Failed provisioning ${email}: ${JSON.stringify(prov.raw)}`);
-      const login = await apiJson<{ user: { userId: string }; token: string }>(
+      const cred = prov.raw.onboardingCredential as
+        | { temporaryPassword?: string; inviteToken?: string }
+        | undefined;
+      assert.ok(cred?.inviteToken && cred.inviteToken.length >= 16, 'Invite token must be issued once');
+      const personalPassword = `Personal#${role}2026!`;
+      const acceptRes = await apiJson<{ user: { userId: string }; token: string }>(
         baseUrl,
         'POST',
-        '/api/auth/staff-login',
+        '/api/auth/accept-invite',
         null,
-        { email, password: '03021990', role },
+        {
+          email,
+          inviteToken: cred.inviteToken,
+          newPassword: personalPassword,
+          confirmPassword: personalPassword,
+        },
       );
-      assert.equal(login.status, 200, `Failed staff-login ${email}: ${JSON.stringify(login.raw)}`);
+      assert.equal(acceptRes.status, 200, `Failed accept-invite ${email}: ${JSON.stringify(acceptRes.raw)}`);
       return {
-        userId: (login.raw.user as { userId: string }).userId,
+        userId: (acceptRes.raw.user as { userId: string }).userId,
         email,
         role,
-        token: login.raw.token as string,
+        token: acceptRes.raw.token as string,
       };
     }
 
-    // Verify Admin staff provisioning rejects mismatched or non-DOB passwords
+    // Verify Admin staff provisioning rejects 8-digit DOB passwords (Stage 1)
     const badDobProv = await apiJson(
       baseUrl,
       'POST',
@@ -304,11 +321,11 @@ async function setupWorkflowHarness() {
         name: 'Phạm Văn Bình',
         email: 'binh.kt@lsstudio.com',
         role: 'KT',
-        birthDate: '1990-02-03',
-        password: 'StaffPass123',
+        password: '03021990',
       },
     );
     assert.equal(badDobProv.status, 400);
+    assert.equal((badDobProv.raw.error as { code?: string })?.code, 'DOB_PASSWORD_FORBIDDEN');
 
   async function signInCustomer(idToken: 'kh-a' | 'kh-b'): Promise<ActorSession> {
     const res = await apiJson(baseUrl, 'POST', '/api/auth/session', null, {
@@ -351,6 +368,7 @@ async function setupWorkflowHarness() {
       hr,
       khA,
       khB,
+      createStaff,
       async close() {
         await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
         await fs.rm(docDir, { recursive: true, force: true });
@@ -1237,19 +1255,20 @@ test('AT-01..AT-12 End-to-End Business Workflow, Security Isolation, Finance Led
       'POST',
       `/api/hr/onboarding-approvals/${approvalId}/decide`,
       h.hr.token,
-      { decision: 'APPROVED', birthDate: '1990-02-03', password: '03021990' },
+      { decision: 'APPROVED' },
     );
     assert.equal(hrApproveBlocked.status, 403);
 
     const adApproveOnb = await apiJson<{
       provisionedStaff: { userId: string; email: string; role: string };
+      onboardingCredential?: { temporaryPassword: string; inviteToken: string };
     }>(h.baseUrl, 'POST', `/api/hr/onboarding-approvals/${approvalId}/decide`, h.ad.token, {
       decision: 'APPROVED',
-      birthDate: '1990-02-03',
-      password: '03021990',
     });
     assert.equal(adApproveOnb.status, 200);
     const newKtId = adApproveOnb.data.provisionedStaff.userId;
+    const tempOnbPw = adApproveOnb.data.onboardingCredential?.temporaryPassword || '';
+    assert.ok(tempOnbPw.length >= 12, 'CSPRNG temporary password must be returned once');
 
     // AT-12 invariant: new staff MUST have 0 rows in project_members!
     const memberCount = await h.db
@@ -1257,75 +1276,103 @@ test('AT-01..AT-12 End-to-End Business Workflow, Security Isolation, Finance Led
       .countDocuments({ userId: newKtId });
     assert.equal(memberCount, 0, 'HR onboarding must never auto-grant project access');
 
-    // Verify new staff can sign in cleanly with initial 8-digit DOB password
-    const newKtLogin = await apiJson<{ token: string }>(h.baseUrl, 'POST', '/api/auth/staff-login', null, {
-      email: 'tuan.kt@lsstudio.com',
-      password: '03021990',
-      role: 'KT',
-    });
+    // Verify new staff can sign in with issued temporary password, but is gated (403 PASSWORD_CHANGE_REQUIRED) until rotation
+    const newKtLogin = await apiJson<{ token: string; user: { mustChangePassword?: boolean } }>(
+      h.baseUrl,
+      'POST',
+      '/api/auth/staff-login',
+      null,
+      {
+        email: 'tuan.kt@lsstudio.com',
+        password: tempOnbPw,
+        role: 'KT',
+      },
+    );
     assert.equal(newKtLogin.status, 200);
+    assert.equal(newKtLogin.data.user.mustChangePassword, true);
     const newKtToken = newKtLogin.data.token;
 
-    // Staff self-service password change: wrong current -> 401, weak new -> 400, valid -> 200
+    const gatedBeforeRotate = await apiJson(h.baseUrl, 'GET', '/api/projects', newKtToken);
+    assert.equal(gatedBeforeRotate.status, 403);
+    assert.equal((gatedBeforeRotate.raw.error as { code?: string })?.code, 'PASSWORD_CHANGE_REQUIRED');
+
+    // Staff self-service password change: wrong current -> 401, weak/DOB new -> 400, valid -> 200
     const badCurrentPw = await apiJson(h.baseUrl, 'POST', '/api/auth/change-password', newKtToken, {
-      currentPassword: '99999999',
+      currentPassword: 'WrongTempPassword1!',
       newPassword: 'TuanMoi2026!',
       confirmPassword: 'TuanMoi2026!',
     });
     assert.equal(badCurrentPw.status, 401);
 
     const weakNewPw = await apiJson(h.baseUrl, 'POST', '/api/auth/change-password', newKtToken, {
-      currentPassword: '03021990',
+      currentPassword: tempOnbPw,
       newPassword: 'onlyletters',
       confirmPassword: 'onlyletters',
     });
     assert.equal(weakNewPw.status, 400);
 
-    const selfChangeRes = await apiJson<{ ok: boolean; token: string }>(
+    const dobNewPw = await apiJson(h.baseUrl, 'POST', '/api/auth/change-password', newKtToken, {
+      currentPassword: tempOnbPw,
+      newPassword: '03021990',
+      confirmPassword: '03021990',
+    });
+    assert.equal(dobNewPw.status, 400);
+    assert.equal((dobNewPw.raw.error as { code?: string })?.code, 'DOB_PASSWORD_FORBIDDEN');
+
+    const selfChangeRes = await apiJson<{ ok: boolean; token: string; user: { mustChangePassword?: boolean } }>(
       h.baseUrl,
       'POST',
       '/api/auth/change-password',
       newKtToken,
       {
-        currentPassword: '03021990',
+        currentPassword: tempOnbPw,
         newPassword: 'TuanMoi2026!',
         confirmPassword: 'TuanMoi2026!',
       },
     );
     assert.equal(selfChangeRes.status, 200);
     assert.equal(selfChangeRes.data.ok, true);
+    assert.equal(selfChangeRes.data.user.mustChangePassword, false);
 
-    // Old DOB password no longer signs in; new personal password succeeds
+    // Old temp password no longer signs in; new personal password succeeds
     const oldPwLogin = await apiJson(h.baseUrl, 'POST', '/api/auth/staff-login', null, {
       email: 'tuan.kt@lsstudio.com',
-      password: '03021990',
+      password: tempOnbPw,
       role: 'KT',
     });
     assert.equal(oldPwLogin.status, 401);
 
-    const newPwLogin = await apiJson(h.baseUrl, 'POST', '/api/auth/staff-login', null, {
-      email: 'tuan.kt@lsstudio.com',
-      password: 'TuanMoi2026!',
-      role: 'KT',
-    });
+    const newPwLogin = await apiJson<{ token: string; user: { mustChangePassword?: boolean } }>(
+      h.baseUrl,
+      'POST',
+      '/api/auth/staff-login',
+      null,
+      {
+        email: 'tuan.kt@lsstudio.com',
+        password: 'TuanMoi2026!',
+        role: 'KT',
+      },
+    );
     assert.equal(newPwLogin.status, 200);
+    assert.equal(newPwLogin.data.user.mustChangePassword, false);
 
-    // Admin password reset also enforces 8-digit DOB constraint
+    // Admin password reset rejects DOB/8-digit passwords & sets mustChangePassword on strong reset
     const badReset = await apiJson(
       h.baseUrl,
       'PATCH',
       `/api/admin/staff-accounts/${encodeURIComponent('tuan.kt@lsstudio.com')}`,
       h.ad.token,
-      { password: 'ResetWrong123' },
+      { password: '03021990' },
     );
     assert.equal(badReset.status, 400);
+    assert.equal((badReset.raw.error as { code?: string })?.code, 'DOB_PASSWORD_FORBIDDEN');
 
     const goodReset = await apiJson(
       h.baseUrl,
       'PATCH',
       `/api/admin/staff-accounts/${encodeURIComponent('tuan.kt@lsstudio.com')}`,
       h.ad.token,
-      { password: '03021990' },
+      { password: 'ResetStrong#2026' },
     );
     assert.equal(goodReset.status, 200);
 
@@ -1376,3 +1423,426 @@ test('AT-01..AT-12 End-to-End Business Workflow, Security Isolation, Finance Led
     await h.close();
   }
 });
+
+test('Stage 1 RBAC & ABAC Hardening: Ticket isolation, CS request/quote scoping, Project KT validation, HR boundary, KH isolation', async () => {
+  const h = await setupWorkflowHarness();
+  try {
+    const csB = await h.createStaff('Đỗ Minh Châu', 'chau.cs@lsstudio.com', 'CS');
+    const ktDisabled = await h.createStaff('Hoàng Bảo Nam', 'nam.kt@lsstudio.com', 'KT');
+    const disableNam = await apiJson(
+      h.baseUrl,
+      'PATCH',
+      `/api/admin/staff-accounts/${encodeURIComponent('nam.kt@lsstudio.com')}`,
+      h.ad.token,
+      { status: 'disabled' },
+    );
+    assert.equal(disableNam.status, 200);
+
+    async function submitCustomerRequest(token: string, serviceCode: string, title: string): Promise<string> {
+      const draftRes = await apiJson<{ request: { requestId: string } }>(
+        h.baseUrl,
+        'POST',
+        '/api/requests',
+        token,
+        {
+          serviceCode,
+          title,
+          description: 'Mô tả chi tiết phạm vi kiến trúc, bảo mật và mốc bàn giao đồ án.',
+          scope: 'Thiết kế hệ thống, đặc tả API và tài liệu kiến trúc.',
+          dueAt: '2027-01-20T17:00:00.000Z',
+          acceptedTerms: true,
+        },
+      );
+      assert.equal(draftRes.status, 201, `Draft create failed: ${JSON.stringify(draftRes.raw)}`);
+      const requestId = draftRes.data.request.requestId;
+      const subRes = await apiJson(h.baseUrl, 'POST', `/api/requests/${requestId}/submit`, token);
+      assert.equal(subRes.status, 200, `Request submit failed: ${JSON.stringify(subRes.raw)}`);
+      return requestId;
+    }
+
+    // KH A submits Request A1 (to be claimed by CS A) & Request A2 (unclaimed queue)
+    const reqA1Id = await submitCustomerRequest(h.khA.token, 'SRV-DESIGN-01', 'Yêu cầu KH A đã nhận xử lý');
+    const reqA2Id = await submitCustomerRequest(h.khA.token, 'SRV-MGMT-01', 'Yêu cầu KH A chờ tiếp nhận');
+
+    // KH B submits Request B1
+    const reqB1Id = await submitCustomerRequest(h.khB.token, 'SRV-SEC-01', 'Yêu cầu riêng tư của KH B');
+
+    // Test 4: Unclaimed queue (SUBMITTED, csAssigneeId == null) is visible to both CS A & CS B
+    const csAListBefore = await apiJson<{ requests: Array<{ requestId: string }> }>(
+      h.baseUrl,
+      'GET',
+      '/api/requests',
+      h.cs.token,
+    );
+    const csBListBefore = await apiJson<{ requests: Array<{ requestId: string }> }>(
+      h.baseUrl,
+      'GET',
+      '/api/requests',
+      csB.token,
+    );
+    assert.equal(csAListBefore.status, 200);
+    assert.equal(csBListBefore.status, 200);
+    assert.ok(csBListBefore.data.requests.some((r) => r.requestId === reqA1Id));
+    assert.ok(csBListBefore.data.requests.some((r) => r.requestId === reqA2Id));
+
+    // CS A claims Request A1 -> sends to KT1 -> KT1 assesses FEASIBLE -> CS A creates & sends Quote
+    assert.equal(
+      (await apiJson(h.baseUrl, 'POST', `/api/requests/${reqA1Id}/claim`, h.cs.token)).status,
+      200,
+    );
+    assert.equal(
+      (
+        await apiJson(h.baseUrl, 'POST', `/api/requests/${reqA1Id}/verify`, h.cs.token, {
+          decision: 'SEND_TO_ASSESSMENT',
+          engineerId: h.kt1.userId,
+        })
+      ).status,
+      200,
+    );
+    const assessA1 = await apiJson<{ assessment: { assessmentId: string } }>(
+      h.baseUrl,
+      'POST',
+      `/api/requests/${reqA1Id}/assessments`,
+      h.kt1.token,
+      {
+        feasible: true,
+        proposedScope: 'Kiến trúc dự án + mốc bàn giao chuẩn',
+        estimatedEffortHours: 24,
+        plannedMilestones: [{ title: 'Mốc 1: Bàn giao thiết kế' }],
+      },
+    );
+    assert.equal(assessA1.status, 200);
+    const quoteA1 = await apiJson<{ quote: { quoteId: string } }>(
+      h.baseUrl,
+      'POST',
+      '/api/quotes',
+      h.cs.token,
+      {
+        requestId: reqA1Id,
+        assessmentId: assessA1.data.assessment.assessmentId,
+        scope: 'Thiết kế kiến trúc chuẩn',
+        paymentTerms: 'Thanh toán 100%',
+        currency: 'VND',
+        subtotalMinor: 5_000_000,
+        discountMinor: 0,
+        expiresAt: '2027-01-15T23:59:59.000Z',
+        lineItems: [{ label: 'Gói thiết kế', amountMinor: 5_000_000 }],
+      },
+    );
+    assert.equal(quoteA1.status, 201);
+    const quoteA1Id = quoteA1.data.quote.quoteId;
+
+    // Test 3: CS B is blocked (403) from CS A's claimed request, verify, quote create, send, and GET /requests & GET /quotes isolate CS A's items
+    assert.equal(
+      (await apiJson(h.baseUrl, 'GET', `/api/requests/${reqA1Id}`, csB.token)).status,
+      403,
+    );
+    assert.equal(
+      (
+        await apiJson(h.baseUrl, 'POST', `/api/requests/${reqA1Id}/verify`, csB.token, {
+          decision: 'REJECT',
+          note: 'Cướp xử lý',
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await apiJson(h.baseUrl, 'POST', '/api/quotes', csB.token, {
+          requestId: reqA1Id,
+          assessmentId: assessA1.data.assessment.assessmentId,
+          scope: 'Quote trái phép',
+          paymentTerms: '100%',
+          currency: 'VND',
+          subtotalMinor: 1_000_000,
+          discountMinor: 0,
+          expiresAt: '2027-01-15T23:59:59.000Z',
+          lineItems: [{ label: 'X', amountMinor: 1_000_000 }],
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await apiJson(h.baseUrl, 'POST', `/api/quotes/${quoteA1Id}/send`, csB.token)).status,
+      403,
+    );
+
+    const csBListAfter = await apiJson<{ requests: Array<{ requestId: string }> }>(
+      h.baseUrl,
+      'GET',
+      '/api/requests',
+      csB.token,
+    );
+    assert.equal(csBListAfter.status, 200);
+    assert.equal(
+      csBListAfter.data.requests.some((r) => r.requestId === reqA1Id),
+      false,
+      'CS B must not list requests claimed by CS A',
+    );
+    assert.ok(
+      csBListAfter.data.requests.some((r) => r.requestId === reqA2Id),
+      'CS B still sees unclaimed SUBMITTED requests',
+    );
+
+    const csBQuotesAfter = await apiJson<{ quotes: Array<{ quoteId: string }> }>(
+      h.baseUrl,
+      'GET',
+      '/api/quotes',
+      csB.token,
+    );
+    assert.equal(csBQuotesAfter.status, 200);
+    assert.equal(
+      csBQuotesAfter.data.quotes.some((q) => q.quoteId === quoteA1Id),
+      false,
+      'CS B must not list quotes for requests claimed by CS A',
+    );
+
+    // CS A sends quote -> KH A accepts -> Order funded -> Test 5 & 6: AD project creation validates active KT only!
+    assert.equal(
+      (await apiJson(h.baseUrl, 'POST', `/api/quotes/${quoteA1Id}/send`, h.cs.token)).status,
+      200,
+    );
+    const acceptA1 = await apiJson<{ order: { orderId: string } }>(
+      h.baseUrl,
+      'POST',
+      `/api/quotes/${quoteA1Id}/accept`,
+      h.khA.token,
+    );
+    assert.equal(acceptA1.status, 201);
+    const orderId = acceptA1.data.order.orderId;
+    const payInit = await apiJson<{ payment: { paymentId: string } }>(
+      h.baseUrl,
+      'POST',
+      `/api/orders/${orderId}/payment-intents`,
+      h.khA.token,
+      { provider: 'stripe', amountMinor: 5_000_000 },
+    );
+    assert.equal(payInit.status, 201);
+    const whPayload = {
+      eventId: 'evt-stage1-proj',
+      paymentId: payInit.data.payment.paymentId,
+      providerTxnId: 'pi_stage1_proj',
+      amountMinor: 5_000_000,
+      currency: 'VND',
+      status: 'VERIFIED',
+    };
+    const whSig = crypto
+      .createHmac('sha256', h.webhookSecret)
+      .update(JSON.stringify(whPayload), 'utf8')
+      .digest('hex');
+    assert.equal(
+      (
+        await apiJson(h.baseUrl, 'POST', '/api/payments/webhook/stripe', null, whPayload, {
+          'x-webhook-signature': whSig,
+        })
+      ).status,
+      200,
+    );
+
+    // Test 5: AD assigning non-KT roles (KH/CS/ACC/HR/AD) or nonexistent ID as leadId/memberIds -> 422
+    for (const badId of [h.khA.userId, h.cs.userId, h.acc.userId, h.hr.userId, h.ad.userId, 'usr_nonexistent']) {
+      const badLeadRes = await apiJson(h.baseUrl, 'POST', '/api/projects', h.ad.token, {
+        orderId,
+        leadId: badId,
+        memberIds: [h.kt1.userId],
+        milestones: [{ title: 'M1' }],
+      });
+      assert.equal(badLeadRes.status, 422, `Expected 422 for non-KT/nonexistent leadId=${badId}`);
+
+      const badMemberRes = await apiJson(h.baseUrl, 'POST', '/api/projects', h.ad.token, {
+        orderId,
+        leadId: h.kt1.userId,
+        memberIds: [h.kt1.userId, badId],
+        milestones: [{ title: 'M1' }],
+      });
+      assert.equal(badMemberRes.status, 422, `Expected 422 for non-KT/nonexistent memberId=${badId}`);
+    }
+
+    // Test 6: AD assigning disabled KT or duplicate memberIds -> 422
+    const disabledLeadRes = await apiJson(h.baseUrl, 'POST', '/api/projects', h.ad.token, {
+      orderId,
+      leadId: ktDisabled.userId,
+      memberIds: [ktDisabled.userId],
+      milestones: [{ title: 'M1' }],
+    });
+    assert.equal(disabledLeadRes.status, 422);
+
+    const disabledMemberRes = await apiJson(h.baseUrl, 'POST', '/api/projects', h.ad.token, {
+      orderId,
+      leadId: h.kt1.userId,
+      memberIds: [h.kt1.userId, ktDisabled.userId],
+      milestones: [{ title: 'M1' }],
+    });
+    assert.equal(disabledMemberRes.status, 422);
+
+    const dupMemberRes = await apiJson(h.baseUrl, 'POST', '/api/projects', h.ad.token, {
+      orderId,
+      leadId: h.kt1.userId,
+      memberIds: [h.kt1.userId, h.kt1.userId],
+      milestones: [{ title: 'M1' }],
+    });
+    assert.equal(dupMemberRes.status, 422);
+
+    // Valid KT1 project creation succeeds (201)
+    const projRes = await apiJson<{ project: { projectId: string } }>(
+      h.baseUrl,
+      'POST',
+      '/api/projects',
+      h.ad.token,
+      {
+        orderId,
+        leadId: h.kt1.userId,
+        memberIds: [h.kt1.userId],
+        milestones: [{ title: 'Mốc 1' }],
+      },
+    );
+    assert.equal(projRes.status, 201);
+    const projectId = projRes.data.project.projectId;
+
+    // Create 2 tickets for KH A: one linked to projectId (assigned to KT1), one without projectId
+    const ticketWithProjRes = await apiJson<{ ticket: { ticketId: string } }>(
+      h.baseUrl,
+      'POST',
+      '/api/tickets',
+      h.khA.token,
+      { projectId, subject: 'Ticket gắn dự án', message: 'Cần KT1 hỗ trợ kỹ thuật.' },
+    );
+    assert.equal(ticketWithProjRes.status, 201);
+    const ticketWithProjId = ticketWithProjRes.data.ticket.ticketId;
+
+    const ticketNoProjRes = await apiJson<{ ticket: { ticketId: string } }>(
+      h.baseUrl,
+      'POST',
+      '/api/tickets',
+      h.khA.token,
+      { subject: 'Ticket hỏi chung chưa gắn dự án', message: 'Cần CS tư vấn thêm.' },
+    );
+    assert.equal(ticketNoProjRes.status, 201);
+    const ticketNoProjId = ticketNoProjRes.data.ticket.ticketId;
+
+    // Test 1: Unrelated KT2 and ticket without projectId are blocked (403); project-assigned KT1 allowed (201)
+    assert.equal(
+      (
+        await apiJson(h.baseUrl, 'POST', `/api/tickets/${ticketWithProjId}/messages`, h.kt2.token, {
+          visibility: 'internal',
+          body: 'KT2 không thuộc dự án thử ghi chú',
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await apiJson(h.baseUrl, 'GET', `/api/tickets/${ticketWithProjId}`, h.kt2.token)).status,
+      403,
+    );
+    assert.equal(
+      (
+        await apiJson(h.baseUrl, 'POST', `/api/tickets/${ticketNoProjId}/messages`, h.kt1.token, {
+          visibility: 'internal',
+          body: 'Ticket không có projectId phải bị chặn',
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await apiJson(h.baseUrl, 'GET', `/api/tickets/${ticketNoProjId}`, h.kt1.token)).status,
+      403,
+    );
+
+    const kt1NoteRes = await apiJson(
+      h.baseUrl,
+      'POST',
+      `/api/tickets/${ticketWithProjId}/messages`,
+      h.kt1.token,
+      { visibility: 'internal', body: 'KT1 thuộc dự án ghi nhận xử lý kỹ thuật.' },
+    );
+    assert.equal(kt1NoteRes.status, 201);
+    assert.equal(
+      (await apiJson(h.baseUrl, 'GET', `/api/tickets/${ticketWithProjId}`, h.kt1.token)).status,
+      200,
+    );
+
+    // Test 2: ACC is completely blocked (403) from tickets (list, detail, message, status)
+    assert.equal((await apiJson(h.baseUrl, 'GET', '/api/tickets', h.acc.token)).status, 403);
+    assert.equal(
+      (await apiJson(h.baseUrl, 'GET', `/api/tickets/${ticketWithProjId}`, h.acc.token)).status,
+      403,
+    );
+    assert.equal(
+      (
+        await apiJson(h.baseUrl, 'POST', `/api/tickets/${ticketWithProjId}/messages`, h.acc.token, {
+          visibility: 'internal',
+          body: 'ACC thử ghi chú nội bộ',
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await apiJson(h.baseUrl, 'PATCH', `/api/tickets/${ticketWithProjId}/status`, h.acc.token, {
+          status: 'RESOLVED',
+        })
+      ).status,
+      403,
+    );
+
+    // Test 11: HR blocked (403 FORBIDDEN_HR_BOUNDARY) from requests/quotes/orders/payments/projects/documents/tickets
+    for (const ep of [
+      '/api/requests',
+      `/api/requests/${reqA1Id}`,
+      '/api/quotes',
+      '/api/orders',
+      '/api/payments',
+      '/api/projects',
+      `/api/projects/${projectId}`,
+      '/api/documents',
+      '/api/tickets',
+      `/api/tickets/${ticketWithProjId}`,
+    ]) {
+      const hrBlocked = await apiJson(h.baseUrl, 'GET', ep, h.hr.token);
+      assert.equal(hrBlocked.status, 403, `Expected HR blocked from ${ep}`);
+      const hrCode = (hrBlocked.raw.error as { code?: string })?.code ?? '';
+      assert.ok(
+        ['FORBIDDEN_HR_BOUNDARY', 'FORBIDDEN'].includes(hrCode),
+        `Expected HR boundary error code for ${ep}, got ${hrCode}`,
+      );
+    }
+
+    // Test 12: KH A blocked (403) from KH B's request & KH B blocked from KH A's order/project/ticket
+    assert.equal(
+      (await apiJson(h.baseUrl, 'GET', `/api/requests/${reqB1Id}`, h.khA.token)).status,
+      403,
+    );
+    const khBOrders = await apiJson<{ orders: Array<{ orderId: string }> }>(
+      h.baseUrl,
+      'GET',
+      '/api/orders',
+      h.khB.token,
+    );
+    assert.equal(khBOrders.status, 200);
+    assert.equal(
+      khBOrders.data.orders.some((o) => o.orderId === orderId),
+      false,
+      'KH B must never see KH A orders in GET /api/orders',
+    );
+    assert.equal(
+      (
+        await apiJson(h.baseUrl, 'POST', `/api/orders/${orderId}/payment-intents`, h.khB.token, {
+          provider: 'stripe',
+          amountMinor: 100_000,
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await apiJson(h.baseUrl, 'GET', `/api/projects/${projectId}`, h.khB.token)).status,
+      403,
+    );
+    assert.equal(
+      (await apiJson(h.baseUrl, 'GET', `/api/tickets/${ticketWithProjId}`, h.khB.token)).status,
+      403,
+    );
+  } finally {
+    await h.close();
+  }
+});
+

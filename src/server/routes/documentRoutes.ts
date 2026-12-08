@@ -592,6 +592,7 @@ export function createDocumentRouter(deps: WorkflowRouteDeps): Router {
   router.post(
     '/documents/:versionId/grants',
     deps.requireSession,
+    deps.requireStaffMfaVerified,
     deps.asyncHandler(async (req, res) => {
       const versionId = decodeURIComponent(req.params.versionId || '').trim();
       const { db } = await deps.requireMongoDb();
@@ -652,6 +653,7 @@ export function createDocumentRouter(deps: WorkflowRouteDeps): Router {
   router.post(
     '/documents/grants/:grantId/revoke',
     deps.requireSession,
+    deps.requireStaffMfaVerified,
     deps.asyncHandler(async (req, res) => {
       const grantId = decodeURIComponent(req.params.grantId || '').trim();
       const { db } = await deps.requireMongoDb();

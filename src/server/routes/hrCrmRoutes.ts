@@ -23,7 +23,7 @@ import {
   type AuthedWorkflowRequest,
   type WorkflowRouteDeps,
 } from '../workflowShared';
-import { validateStaffBirthDatePassword } from '../staffPasswordRule';
+import { validateStaffCredentialStrength } from '../staffPasswordRule';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STAFF_ROLES = new Set(['AD', 'ACC', 'CS', 'KT', 'HR']);
@@ -97,12 +97,23 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
       if (typeof req.query.status === 'string' && req.query.status.trim()) {
         filter.status = req.query.status.trim().toUpperCase();
       }
-      if (typeof req.query.projectId === 'string' && req.query.projectId.trim()) {
-        filter.projectId = req.query.projectId.trim();
+      const requestedProjectId =
+        typeof req.query.projectId === 'string' && req.query.projectId.trim()
+          ? req.query.projectId.trim()
+          : '';
+      if (requestedProjectId) {
+        filter.projectId = requestedProjectId;
       }
 
       if (actor.role === 'KH') {
         filter.customerId = actor.userId;
+      } else if (actor.role === 'CS') {
+        filter.$or = [
+          { assigneeCsId: null },
+          { assigneeCsId: { $exists: false } },
+          { assigneeCsId: actor.userId },
+          { delegatedCsIds: actor.userId },
+        ];
       } else if (actor.role === 'KT') {
         const memberships = await db
           .collection(COLLECTIONS.projectMembers)
@@ -124,7 +135,15 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
           sendSuccess(req, res, { tickets: [] }, 200, { page, limit, total: 0 });
           return;
         }
-        filter.projectId = { $in: allowedProjectIds };
+        if (requestedProjectId) {
+          if (!allowedProjectIds.includes(requestedProjectId)) {
+            sendSuccess(req, res, { tickets: [] }, 200, { page, limit, total: 0 });
+            return;
+          }
+          filter.projectId = requestedProjectId;
+        } else {
+          filter.projectId = { $in: allowedProjectIds };
+        }
       }
 
       const [tickets, total] = await Promise.all([
@@ -260,6 +279,8 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
         ticketId: string;
         customerId: string;
         projectId?: string | null;
+        assigneeCsId?: string | null;
+        delegatedCsIds?: string[];
       }>({ ticketId });
       if (!ticket) {
         deps.sendApiError(req, res, 404, 'TICKET_NOT_FOUND', 'Không tìm thấy ticket hỗ trợ.');
@@ -270,6 +291,9 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
       if (
         !enforcePermission(req, res, deps, 'ticket:read', {
           customerId: ticket.customerId,
+          csAssigneeId: ticket.assigneeCsId ?? null,
+          delegatedCsIds: ticket.delegatedCsIds,
+          ticketHasProject: Boolean(ticket.projectId),
           projectLeadId: scope.projectLeadId,
           activeProjectMemberIds: scope.activeProjectMemberIds,
         })
@@ -314,6 +338,8 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
         ticketCode: string;
         customerId: string;
         projectId?: string | null;
+        assigneeCsId?: string | null;
+        delegatedCsIds?: string[];
         status: SupportTicketState;
       }>({ ticketId });
       if (!ticket) {
@@ -326,6 +352,9 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
       if (
         !enforcePermission(req, res, deps, action, {
           customerId: ticket.customerId,
+          csAssigneeId: ticket.assigneeCsId ?? null,
+          delegatedCsIds: ticket.delegatedCsIds,
+          ticketHasProject: Boolean(ticket.projectId),
           projectLeadId: scope.projectLeadId,
           activeProjectMemberIds: scope.activeProjectMemberIds,
         })
@@ -414,6 +443,8 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
         ticketId: string;
         customerId: string;
         projectId?: string | null;
+        assigneeCsId?: string | null;
+        delegatedCsIds?: string[];
         status: SupportTicketState;
       }>({ ticketId });
       if (!ticket) {
@@ -425,6 +456,9 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
       if (
         !enforcePermission(req, res, deps, 'ticket:reply_public', {
           customerId: ticket.customerId,
+          csAssigneeId: ticket.assigneeCsId ?? null,
+          delegatedCsIds: ticket.delegatedCsIds,
+          ticketHasProject: Boolean(ticket.projectId),
           projectLeadId: scope.projectLeadId,
           activeProjectMemberIds: scope.activeProjectMemberIds,
         })
@@ -1974,8 +2008,12 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
       const approvalId = decodeURIComponent(req.params.approvalId || '').trim();
       const body = req.body as Record<string, unknown>;
       const decision = body?.decision === 'APPROVED' ? 'APPROVED' : body?.decision === 'REJECTED' ? 'REJECTED' : '';
-      const birthDate = typeof body?.birthDate === 'string' ? body.birthDate.trim() : '';
-      const password = typeof body?.password === 'string' ? body.password : '';
+      const rawTempPassword =
+        typeof body?.temporaryPassword === 'string' && body.temporaryPassword
+          ? body.temporaryPassword
+          : typeof body?.password === 'string' && body.password
+            ? body.password
+            : '';
       const emailOverride =
         typeof body?.email === 'string' && body.email.trim() ? body.email.trim().toLowerCase() : '';
       const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 500) : '';
@@ -2015,19 +2053,33 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
         return;
       }
       if (decision === 'APPROVED') {
-        const dobCheck = validateStaffBirthDatePassword(password, birthDate);
-        if (!deps.provisionStaffAccount || !dobCheck.valid) {
-          deps.sendApiError(
-            req,
-            res,
-            422,
-            dobCheck.code || 'PASSWORD_REQUIRED',
-            dobCheck.error ||
-              'Cần cung cấp ngày tháng năm sinh và mật khẩu khởi tạo đúng 8 chữ số theo ngày sinh khi Admin phê duyệt onboarding.',
-          );
+        if (!deps.provisionStaffAccount) {
+          deps.sendApiError(req, res, 503, 'PROVISIONING_UNAVAILABLE', 'Chức năng cấp tài khoản chưa sẵn sàng.');
           return;
         }
+        if (rawTempPassword) {
+          const finalEmail = emailOverride || approval.suggestedEmail;
+          const pwCheck = validateStaffCredentialStrength(rawTempPassword, { email: finalEmail });
+          if (!pwCheck.valid) {
+            deps.sendApiError(
+              req,
+              res,
+              422,
+              pwCheck.code || 'WEAK_PASSWORD',
+              pwCheck.error || 'Mật khẩu tạm không đáp ứng tiêu chuẩn bảo mật.',
+            );
+            return;
+          }
+        }
       }
+
+      let freshOnboardingCredential: {
+        temporaryPassword: string;
+        inviteToken: string;
+        expiresAt: string;
+        mustChangePassword: boolean;
+        singleUse: boolean;
+      } | null = null;
 
       try {
         const result = await executeIdempotentCommand(
@@ -2041,19 +2093,25 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
           },
           async () => {
             const nowIso = new Date().toISOString();
-            let provisioned: { userId: string; code: string; email: string; role: string } | null = null;
+            let provisionedSummary: { userId: string; code: string; email: string; role: string } | null = null;
             if (decision === 'APPROVED') {
               const finalEmail = emailOverride || approval.suggestedEmail;
-              provisioned = await deps.provisionStaffAccount!({
+              const provisioned = await deps.provisionStaffAccount!({
                 name: approval.name,
                 email: finalEmail,
                 role: approval.targetRole,
-                birthDate,
-                password,
+                ...(rawTempPassword ? { temporaryPassword: rawTempPassword } : {}),
                 departmentId: approval.departmentId ?? null,
                 position: approval.position ?? null,
                 createdByEmail: req.sessionUser!.email,
               });
+              provisionedSummary = {
+                userId: provisioned.userId,
+                code: provisioned.code,
+                email: provisioned.email,
+                role: provisioned.role,
+              };
+              freshOnboardingCredential = provisioned.onboardingCredential;
 
               if (approval.applicationId) {
                 await db
@@ -2073,8 +2131,8 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
                   status: decision,
                   decidedBy: req.sessionUser!.userId,
                   decidedNote: note,
-                  provisionedUserId: provisioned?.userId ?? null,
-                  provisionedEmail: provisioned?.email ?? null,
+                  provisionedUserId: provisionedSummary?.userId ?? null,
+                  provisionedEmail: provisionedSummary?.email ?? null,
                   updatedAt: nowIso,
                 },
               },
@@ -2087,7 +2145,7 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
                 decision === 'APPROVED'
                   ? `Đã phê duyệt onboarding: ${approval.name}`
                   : `Từ chối onboarding: ${approval.name}`,
-              body: provisioned ? `Tài khoản ${provisioned.email} đã được cấp.` : note || 'Đã xử lý.',
+              body: provisionedSummary ? `Tài khoản ${provisionedSummary.email} đã được cấp.` : note || 'Đã xử lý.',
               resourceType: 'onboarding_approval',
               resourceId: approvalId,
             });
@@ -2096,11 +2154,11 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
               eventType: 'RecruitmentApproved',
               aggregateType: 'onboarding_approval',
               aggregateId: approvalId,
-              recipientIds: [approval.proposedBy, ...(provisioned ? [provisioned.userId] : [])],
+              recipientIds: [approval.proposedBy, ...(provisionedSummary ? [provisionedSummary.userId] : [])],
               payload: {
                 decision,
                 targetRole: approval.targetRole,
-                provisionedUserId: provisioned?.userId ?? null,
+                provisionedUserId: provisionedSummary?.userId ?? null,
               },
             });
 
@@ -2114,18 +2172,21 @@ export function createHrCrmRouter(deps: WorkflowRouteDeps): Router {
               result: 'success',
               beforeState: 'PENDING',
               afterState: decision,
-              meta: { provisionedEmail: provisioned?.email ?? null },
+              meta: { provisionedEmail: provisionedSummary?.email ?? null },
               requestId: req.requestId,
             });
 
             const updated = await db.collection(COLLECTIONS.onboardingApprovals).findOne({ approvalId });
             return {
               statusCode: 200,
-              body: { onboardingApproval: updated, provisionedStaff: provisioned },
+              body: { onboardingApproval: updated, provisionedStaff: provisionedSummary },
             };
           },
         );
-        sendSuccess(req, res, result.body, result.statusCode);
+        const responseBody = freshOnboardingCredential
+          ? { ...result.body, onboardingCredential: freshOnboardingCredential }
+          : result.body;
+        sendSuccess(req, res, responseBody, result.statusCode);
       } catch (err) {
         if (handleDomainError(req, res, err)) return;
         const statusErr = err as { statusCode?: number; code?: string; message?: string };

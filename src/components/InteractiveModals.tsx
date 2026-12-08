@@ -39,10 +39,14 @@ import {
   detectCurrentClientPlatform,
   formatStorageTargetLabel,
 } from '../utils/storageRouting';
-import { validateStrongPasswordClient } from '../utils/staffProvisioning';
+import {
+  validateStaffCredentialStrength,
+  validateStrongPasswordClient,
+} from '../utils/staffProvisioning';
 import { signInWithGoogleFirebase } from '../services/firebaseClient';
 import {
   AdminBootstrapStatus,
+  acceptStaffInvite,
   claimAdminFirstRunPasscode,
   exchangeGitHubOAuthCode,
   fetchAdminBootstrapStatus,
@@ -99,6 +103,15 @@ export function GetStartedModal({
   const [mfaCodeInput, setMfaCodeInput] = useState('');
   const [mfaUseRecovery, setMfaUseRecovery] = useState(false);
   const [mfaPending, setMfaPending] = useState(false);
+
+  // Single-use staff invite activation state
+  const [signinSubMode, setSigninSubMode] = useState<'password' | 'invite'>('password');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteToken, setInviteToken] = useState('');
+  const [inviteNewPassword, setInviteNewPassword] = useState('');
+  const [inviteConfirmPassword, setInviteConfirmPassword] = useState('');
+  const [inviteShowPasswords, setInviteShowPasswords] = useState(false);
+  const [invitePending, setInvitePending] = useState(false);
 
   const authWindowRef = useRef<Window | null>(null);
   const detectedPlatform = detectCurrentClientPlatform();
@@ -193,6 +206,7 @@ export function GetStartedModal({
 
   const switchMode = (nextMode: 'signup' | 'signin') => {
     setMode(nextMode);
+    setSigninSubMode('password');
     setError(null);
     setResetNotice(null);
     setMfaChallengeToken(null);
@@ -429,6 +443,88 @@ export function GetStartedModal({
       setError(err instanceof Error ? err.message : copy.modals.adminClaimFailed);
     } finally {
       setAdminClaimPending(false);
+    }
+  };
+
+  const handleAcceptInviteSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedEmail = inviteEmail.trim().toLowerCase();
+    const trimmedToken = inviteToken.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError(
+        isVi
+          ? 'Vui lòng nhập email nhân sự hợp lệ.'
+          : 'Please enter a valid staff email address.',
+      );
+      return;
+    }
+    if (!trimmedToken || trimmedToken.length < 12) {
+      setError(
+        isVi
+          ? 'Vui lòng nhập mã mời kích hoạt 1 lần hợp lệ.'
+          : 'Please enter a valid single-use invite token.',
+      );
+      return;
+    }
+    const pwCheck = validateStaffCredentialStrength(inviteNewPassword, {
+      email: trimmedEmail,
+      lang: toDashboardLang(language),
+    });
+    if (!pwCheck.valid) {
+      setError(
+        pwCheck.error ??
+          (isVi
+            ? 'Mật khẩu mới chưa đạt chuẩn bảo mật.'
+            : 'New password does not meet security requirements.'),
+      );
+      return;
+    }
+    if (inviteNewPassword !== inviteConfirmPassword) {
+      setError(
+        isVi
+          ? 'Mật khẩu mới và mật khẩu xác nhận không khớp.'
+          : 'New password and confirmation do not match.',
+      );
+      return;
+    }
+
+    setError(null);
+    setResetNotice(null);
+    setInvitePending(true);
+    try {
+      const result = await acceptStaffInvite({
+        email: trimmedEmail,
+        inviteToken: trimmedToken,
+        newPassword: inviteNewPassword,
+        confirmPassword: inviteConfirmPassword,
+        rememberMe,
+        platform: detectedPlatform,
+      });
+      setInviteToken('');
+      setInviteNewPassword('');
+      setInviteConfirmPassword('');
+      if (result.mfaRequired && result.challengeToken) {
+        setMfaChallengeToken(result.challengeToken);
+        setMfaChallengeUser(result.user);
+        setMfaCodeInput('');
+        setMfaUseRecovery(false);
+        return;
+      }
+      if ('storageStatus' in result && result.storageStatus) {
+        onAuthSuccess(result.user, result.storageStatus);
+      } else {
+        onAuthSuccess(result.user);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể kích hoạt mã mời.'
+            : 'Failed to activate invite token.',
+      );
+    } finally {
+      setInvitePending(false);
     }
   };
 
@@ -752,180 +848,346 @@ export function GetStartedModal({
                 </button>
               </form>
             ) : (
-              <form
-                key="signin-form"
-                onSubmit={handleSignInSubmit}
-                className="astra-fade-in-up mt-5 space-y-4"
-                noValidate
-              >
-                {needsInitialAdminClaim && bootstrapStatus.bootstrapSecretConfigured && (
-                  <div className="rounded-xl border border-cyan-400/40 bg-cyan-500/10 p-3.5 text-xs">
-                    <div className="flex items-center gap-2 font-semibold text-cyan-200">
-                      <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{copy.modals.adminClaimTitle}</span>
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                      {copy.modals.adminClaimDescBefore}{' '}
-                      <span className="font-semibold text-white">Bootstrap Secret</span>{' '}
-                      {copy.modals.adminClaimDescMiddle}{' '}
-                      <span className="font-semibold text-white">{adminClaimEmail}</span>.
+              <div className="astra-fade-in-up mt-4">
+                <div
+                  role="tablist"
+                  aria-label={isVi ? 'Hình thức truy cập nhân sự' : 'Staff access mode'}
+                  className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-black/35 p-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="staff-signin-password-tab"
+                    aria-selected={signinSubMode === 'password'}
+                    onClick={() => {
+                      setSigninSubMode('password');
+                      setError(null);
+                      setResetNotice(null);
+                    }}
+                    className={`cursor-pointer rounded-lg py-1.5 text-[11px] font-semibold transition-all ${
+                      signinSubMode === 'password'
+                        ? 'bg-cyan-500/25 text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {isVi ? 'Đăng nhập mật khẩu' : 'Password Sign In'}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="staff-signin-invite-tab"
+                    aria-selected={signinSubMode === 'invite'}
+                    onClick={() => {
+                      setSigninSubMode('invite');
+                      setError(null);
+                      setResetNotice(null);
+                    }}
+                    className={`cursor-pointer rounded-lg py-1.5 text-[11px] font-semibold transition-all ${
+                      signinSubMode === 'invite'
+                        ? 'bg-cyan-500/25 text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {isVi ? 'Kích hoạt mã mời' : 'Activate Invite'}
+                  </button>
+                </div>
+
+                {signinSubMode === 'invite' ? (
+                  <form
+                    key="invite-activate-form"
+                    data-testid="staff-invite-activate-form"
+                    onSubmit={handleAcceptInviteSubmit}
+                    className="mt-4 space-y-3.5"
+                    noValidate
+                  >
+                    <p className="rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-cyan-100">
+                      {isVi
+                        ? 'Nhập email nhân sự, mã mời 1 lần do Admin/HR cấp và đặt mật khẩu cá nhân mạnh để kích hoạt tài khoản.'
+                        : 'Enter your staff email, single-use invite token from Admin/HR, and set a strong personal password to activate your account.'}
                     </p>
-                    <div className="mt-2.5 space-y-2">
+
+                    <div>
+                      <label htmlFor="auth-invite-email" className="block text-xs font-medium text-slate-200">
+                        {copy.modals.emailLabel}
+                      </label>
                       <input
-                        type="password"
-                        value={adminClaimSecret}
-                        onChange={(e) => setAdminClaimSecret(e.target.value)}
-                        placeholder={copy.modals.adminClaimPlaceholderSecret}
-                        aria-label={copy.modals.adminClaimAriaSecret}
-                        className="w-full rounded-lg border border-white/20 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none"
+                        id="auth-invite-email"
+                        type="email"
+                        autoComplete="email"
+                        value={inviteEmail}
+                        onChange={(e) => setInviteEmail(e.target.value)}
+                        placeholder={copy.modals.emailPlaceholder}
+                        className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                       />
-                      <div className="flex flex-col gap-2 sm:flex-row">
+                    </div>
+
+                    <div>
+                      <label htmlFor="auth-invite-token" className="block text-xs font-medium text-slate-200">
+                        {isVi ? 'Mã mời 1 lần (Invite Token)' : 'Single-Use Invite Token'}
+                      </label>
+                      <input
+                        id="auth-invite-token"
+                        type="text"
+                        value={inviteToken}
+                        onChange={(e) => setInviteToken(e.target.value)}
+                        placeholder={isVi ? 'Dán mã mời từ bàn giao Admin/HR' : 'Paste invite token'}
+                        className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 font-mono text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="auth-invite-new-pw" className="block text-xs font-medium text-slate-200">
+                          {isVi ? 'Mật khẩu cá nhân mới' : 'New Password'}
+                        </label>
                         <input
-                          type="password"
-                          value={adminClaimPassword}
-                          onChange={(e) => setAdminClaimPassword(e.target.value)}
-                          placeholder={copy.modals.adminClaimPlaceholderPassword}
-                          aria-label={copy.modals.adminClaimAriaPassword}
-                          className="min-w-0 flex-1 rounded-lg border border-white/20 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none"
+                          id="auth-invite-new-pw"
+                          type={inviteShowPasswords ? 'text' : 'password'}
+                          value={inviteNewPassword}
+                          onChange={(e) => setInviteNewPassword(e.target.value)}
+                          placeholder={isVi ? '≥8 ký tự (chữ + số)' : '8+ chars (letter + digit)'}
+                          className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="auth-invite-confirm-pw" className="block text-xs font-medium text-slate-200">
+                          {isVi ? 'Xác nhận mật khẩu' : 'Confirm Password'}
+                        </label>
+                        <input
+                          id="auth-invite-confirm-pw"
+                          type={inviteShowPasswords ? 'text' : 'password'}
+                          value={inviteConfirmPassword}
+                          onChange={(e) => setInviteConfirmPassword(e.target.value)}
+                          placeholder={isVi ? 'Nhập lại mật khẩu' : 'Re-enter password'}
+                          className="mt-1.5 w-full rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setInviteShowPasswords((prev) => !prev)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 text-slate-300 hover:text-white"
+                      >
+                        {inviteShowPasswords ? (
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {inviteShowPasswords
+                            ? isVi
+                              ? 'Ẩn mật khẩu'
+                              : 'Hide passwords'
+                            : isVi
+                              ? 'Hiện mật khẩu'
+                              : 'Show passwords'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {error && (
+                      <p role="alert" className="text-xs font-medium text-rose-300">
+                        {error}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={invitePending}
+                      className="astra-btn-gradient flex w-full cursor-pointer items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {invitePending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                      <span>
+                        {invitePending
+                          ? isVi
+                            ? 'Đang kích hoạt...'
+                            : 'Activating...'
+                          : isVi
+                            ? 'Kích hoạt tài khoản & Đăng nhập'
+                            : 'Activate Account & Sign In'}
+                      </span>
+                      {!invitePending && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+                    </button>
+                  </form>
+                ) : (
+                  <form
+                    key="signin-form"
+                    onSubmit={handleSignInSubmit}
+                    className="mt-4 space-y-4"
+                    noValidate
+                  >
+                    {needsInitialAdminClaim && bootstrapStatus.bootstrapSecretConfigured && (
+                      <div className="rounded-xl border border-cyan-400/40 bg-cyan-500/10 p-3.5 text-xs">
+                        <div className="flex items-center gap-2 font-semibold text-cyan-200">
+                          <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{copy.modals.adminClaimTitle}</span>
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                          {copy.modals.adminClaimDescBefore}{' '}
+                          <span className="font-semibold text-white">Bootstrap Secret</span>{' '}
+                          {copy.modals.adminClaimDescMiddle}{' '}
+                          <span className="font-semibold text-white">{adminClaimEmail}</span>.
+                        </p>
+                        <div className="mt-2.5 space-y-2">
+                          <input
+                            type="password"
+                            value={adminClaimSecret}
+                            onChange={(e) => setAdminClaimSecret(e.target.value)}
+                            placeholder={copy.modals.adminClaimPlaceholderSecret}
+                            aria-label={copy.modals.adminClaimAriaSecret}
+                            className="w-full rounded-lg border border-white/20 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none"
+                          />
+                          <div className="flex flex-col gap-2 sm:flex-row">
+                            <input
+                              type="password"
+                              value={adminClaimPassword}
+                              onChange={(e) => setAdminClaimPassword(e.target.value)}
+                              placeholder={copy.modals.adminClaimPlaceholderPassword}
+                              aria-label={copy.modals.adminClaimAriaPassword}
+                              className="min-w-0 flex-1 rounded-lg border border-white/20 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={adminClaimPending}
+                              onClick={handleAdminFirstRunClaim}
+                              className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400 disabled:opacity-60"
+                            >
+                              {adminClaimPending && (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                              )}
+                              <span>{copy.modals.activateAdmin}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {needsInitialAdminClaim && !bootstrapStatus.bootstrapSecretConfigured && (
+                      <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5 text-[11px] leading-relaxed text-amber-100">
+                        {copy.modals.adminClaimNoSecretNotice}
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="auth-signin-email" className="block text-xs font-medium text-slate-200">
+                          {copy.modals.emailLabel}
+                        </label>
+                        <span className="text-[11px] font-medium text-cyan-300">@lsstudio.com</span>
+                      </div>
+                      <div className="relative mt-1.5">
+                        <Mail
+                          className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                          aria-hidden="true"
+                        />
+                        <input
+                          id="auth-signin-email"
+                          type="email"
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder={copy.modals.emailPlaceholder}
+                          className="w-full rounded-xl border border-white/15 bg-black/50 py-2.5 pr-4 pl-10 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="auth-signin-password"
+                        className="block text-xs font-medium text-slate-200"
+                      >
+                        {copy.modals.passwordLabel}
+                      </label>
+                      <div className="relative mt-1.5">
+                        <Lock
+                          className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                          aria-hidden="true"
+                        />
+                        <input
+                          id="auth-signin-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={copy.modals.passwordPlaceholder}
+                          className="w-full rounded-xl border border-white/15 bg-black/50 py-2.5 pr-10 pl-10 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                         />
                         <button
                           type="button"
-                          disabled={adminClaimPending}
-                          onClick={handleAdminFirstRunClaim}
-                          className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400 disabled:opacity-60"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={
+                            showPassword ? copy.modals.hidePasswordAria : copy.modals.showPasswordAria
+                          }
+                          className="absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer text-slate-400 hover:text-white"
                         >
-                          {adminClaimPending && (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          )}
-                          <span>{copy.modals.activateAdmin}</span>
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                         </button>
                       </div>
                     </div>
-                  </div>
-                )}
 
-                {needsInitialAdminClaim && !bootstrapStatus.bootstrapSecretConfigured && (
-                  <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5 text-[11px] leading-relaxed text-amber-100">
-                    {copy.modals.adminClaimNoSecretNotice}
-                  </div>
-                )}
+                    <p className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-[11px] leading-relaxed text-slate-300">
+                      {copy.modals.staffHintBefore}
+                      <span className="font-semibold text-cyan-300">KT, ACC, CS, HR, AD</span>
+                      {copy.modals.staffHintAfter}
+                    </p>
 
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="auth-signin-email" className="block text-xs font-medium text-slate-200">
-                      {copy.modals.emailLabel}
-                    </label>
-                    <span className="text-[11px] font-medium text-cyan-300">@lsstudio.com</span>
-                  </div>
-                  <div className="relative mt-1.5">
-                    <Mail
-                      className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="auth-signin-email"
-                      type="email"
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={copy.modals.emailPlaceholder}
-                      className="w-full rounded-xl border border-white/15 bg-black/50 py-2.5 pr-4 pl-10 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
-                    />
-                  </div>
-                </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={rememberMe}
+                          onChange={(e) => setRememberMe(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-white/25 bg-black/50 accent-cyan-400"
+                        />
+                        <span>{copy.modals.rememberMe}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleForgotPassword}
+                        className="cursor-pointer font-medium text-cyan-300 hover:text-cyan-200"
+                      >
+                        {copy.modals.forgotPassword}
+                      </button>
+                    </div>
 
-                <div>
-                  <label
-                    htmlFor="auth-signin-password"
-                    className="block text-xs font-medium text-slate-200"
-                  >
-                    {copy.modals.passwordLabel}
-                  </label>
-                  <div className="relative mt-1.5">
-                    <Lock
-                      className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="auth-signin-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={copy.modals.passwordPlaceholder}
-                      className="w-full rounded-xl border border-white/15 bg-black/50 py-2.5 pr-10 pl-10 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
-                    />
+                    {error && (
+                      <p role="alert" className="text-xs font-medium text-rose-300">
+                        {error}
+                      </p>
+                    )}
+
+                    {resetNotice && (
+                      <p role="status" className="text-xs font-medium text-cyan-300">
+                        {resetNotice}
+                      </p>
+                    )}
+
                     <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={
-                        showPassword ? copy.modals.hidePasswordAria : copy.modals.showPasswordAria
-                      }
-                      className="absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer text-slate-400 hover:text-white"
+                      type="submit"
+                      disabled={signInPending}
+                      className="astra-btn-gradient flex w-full cursor-pointer items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {signInPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                      <span>{signInPending ? copy.modals.signingIn : copy.modals.signInBtn}</span>
+                      {!signInPending && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
                     </button>
-                  </div>
-                </div>
 
-                <p className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2 text-[11px] leading-relaxed text-slate-300">
-                  {copy.modals.staffHintBefore}
-                  <span className="font-semibold text-cyan-300">KT, ACC, CS, HR, AD</span>
-                  {copy.modals.staffHintAfter}
-                </p>
-
-                <div className="flex items-center justify-between text-xs">
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={rememberMe}
-                      onChange={(e) => setRememberMe(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-white/25 bg-black/50 accent-cyan-400"
-                    />
-                    <span>{copy.modals.rememberMe}</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleForgotPassword}
-                    className="cursor-pointer font-medium text-cyan-300 hover:text-cyan-200"
-                  >
-                    {copy.modals.forgotPassword}
-                  </button>
-                </div>
-
-                {error && (
-                  <p role="alert" className="text-xs font-medium text-rose-300">
-                    {error}
-                  </p>
+                    <p className="text-center text-xs text-slate-400">
+                      {copy.modals.customerAccountPrompt}{' '}
+                      <button
+                        type="button"
+                        onClick={() => switchMode('signup')}
+                        className="cursor-pointer font-semibold text-cyan-300 hover:text-cyan-200"
+                      >
+                        {copy.modals.signUpOAuthLink}
+                      </button>
+                    </p>
+                  </form>
                 )}
-
-                {resetNotice && (
-                  <p role="status" className="text-xs font-medium text-cyan-300">
-                    {resetNotice}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={signInPending}
-                  className="astra-btn-gradient flex w-full cursor-pointer items-center justify-center gap-2 rounded-full px-6 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {signInPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                  <span>{signInPending ? copy.modals.signingIn : copy.modals.signInBtn}</span>
-                  {!signInPending && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
-                </button>
-
-                <p className="text-center text-xs text-slate-400">
-                  {copy.modals.customerAccountPrompt}{' '}
-                  <button
-                    type="button"
-                    onClick={() => switchMode('signup')}
-                    className="cursor-pointer font-semibold text-cyan-300 hover:text-cyan-200"
-                  >
-                    {copy.modals.signUpOAuthLink}
-                  </button>
-                </p>
-              </form>
+              </div>
             )}
 
             {/* Live Device Storage Route & Connection Verification Footer */}

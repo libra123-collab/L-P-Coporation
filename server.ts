@@ -26,8 +26,9 @@ import { createFinanceProjectRouter } from './src/server/routes/financeProjectRo
 import { createDocumentRouter } from './src/server/routes/documentRoutes';
 import { createHrCrmRouter } from './src/server/routes/hrCrmRoutes';
 import {
-  normalizeBirthDateInput,
-  validateStaffBirthDatePassword,
+  generateTemporaryStaffPassword,
+  isPasswordDerivedFromBirthDate,
+  validateStaffCredentialStrength,
 } from './src/server/staffPasswordRule';
 
 dotenv.config();
@@ -109,6 +110,8 @@ class AppError extends Error {
   }
 }
 
+const STAFF_INVITE_TTL_MS = 24 * 60 * 60 * 1000;
+
 export interface StaffAccountDoc {
   userId?: string;
   code: string;
@@ -120,6 +123,12 @@ export interface StaffAccountDoc {
   status: 'active' | 'disabled';
   tokenVersion: number;
   birthDate?: string | null;
+  mustChangePassword?: boolean;
+  inviteTokenHash?: string | null;
+  inviteExpiresAt?: string | null;
+  inviteStatus?: 'pending' | 'accepted' | 'revoked' | null;
+  inviteCreatedAt?: string | null;
+  legacyDobCredentialFlag?: boolean;
   passwordChangedAt?: string | null;
   departmentId?: string | null;
   managerId?: string | null;
@@ -407,6 +416,21 @@ function isValidDateInputServer(value: string): boolean {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
+function generateStaffInviteCredential(): {
+  inviteToken: string;
+  inviteTokenHash: string;
+  inviteExpiresAt: string;
+} {
+  const inviteToken = crypto.randomBytes(32).toString('hex');
+  const inviteTokenHash = crypto.createHash('sha256').update(inviteToken, 'utf8').digest('hex');
+  const inviteExpiresAt = new Date(Date.now() + STAFF_INVITE_TTL_MS).toISOString();
+  return { inviteToken, inviteTokenHash, inviteExpiresAt };
+}
+
+function hashInviteToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken.trim(), 'utf8').digest('hex');
+}
+
 function toPublicStaffAccount(doc: StaffAccountDoc) {
   return {
     userId: doc.userId || doc.code,
@@ -415,7 +439,9 @@ function toPublicStaffAccount(doc: StaffAccountDoc) {
     email: doc.email,
     role: doc.role,
     status: doc.status,
-    birthDate: doc.birthDate ?? null,
+    mustChangePassword: Boolean(doc.mustChangePassword),
+    inviteStatus: doc.inviteStatus ?? null,
+    inviteExpiresAt: doc.inviteExpiresAt ?? null,
     passwordChangedAt: doc.passwordChangedAt ?? null,
     mfaEnabled: Boolean(doc.mfaEnabled),
     mfaEnrolledAt: doc.mfaEnrolledAt ?? null,
@@ -462,7 +488,7 @@ function getRequestIp(req: Request): string {
 function redactSensitiveMeta(meta: Record<string, unknown>): Record<string, unknown> {
   const redacted: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(meta)) {
-    if (/password|token|secret|apikey|authorization|cookie/i.test(k)) {
+    if (/password|token|secret|apikey|authorization|cookie|birthDate|inviteToken|temporaryPassword|credential/i.test(k)) {
       redacted[k] = '[REDACTED]';
     } else if (typeof v === 'string') {
       redacted[k] = sanitizeErrorMessage(v);
@@ -656,6 +682,20 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
   };
 
   const resolveRequireStaffMfa = (): boolean => {
+    if (nodeEnv === 'production') {
+      if (
+        options.requireStaffMfa === false ||
+        (options.requireStaffMfa === undefined &&
+          (process.env.REQUIRE_STAFF_MFA ?? '').trim().toLowerCase() === 'false')
+      ) {
+        throw new AppError(
+          503,
+          'MFA_POLICY_MISCONFIGURED',
+          'MFA_POLICY_MISCONFIGURED: Chính sách bảo mật production bắt buộc bật MFA cho nhân sự (không được đặt REQUIRE_STAFF_MFA=false).',
+        );
+      }
+      return true;
+    }
     if (options.requireStaffMfa !== undefined) return options.requireStaffMfa;
     const raw = (process.env.REQUIRE_STAFF_MFA ?? '').trim().toLowerCase();
     return raw === 'true';
@@ -666,15 +706,21 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
     if (configured.length >= 16) {
       return configured;
     }
-    if (nodeEnv === 'production' && resolveRequireStaffMfa()) {
+    if (nodeEnv === 'production') {
       throw new AppError(
         503,
         'MFA_KEY_NOT_CONFIGURED',
-        'MFA_ENCRYPTION_KEY (>= 16 ký tự) chưa được cấu hình trên máy chủ production.',
+        'MFA_KEY_NOT_CONFIGURED: MFA_ENCRYPTION_KEY (>= 16 ký tự) chưa được cấu hình trên máy chủ production.',
       );
     }
     return crypto.createHash('sha256').update(`astraai-mfa:${sessionSecret}`).digest('hex');
   };
+
+  // Fail-fast on production startup if MFA policy or MFA encryption key is misconfigured.
+  if (nodeEnv === 'production') {
+    resolveRequireStaffMfa();
+    resolveMfaEncryptionKey();
+  }
 
   const getEnvAdminPasscode = () => (options.adminPasscode ?? process.env.ADMIN_PASSCODE ?? '').trim();
   const getBootstrapSecret = () =>
@@ -1684,6 +1730,27 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         return;
       }
 
+      const normalizedReqPath = (req.originalUrl || req.url || '').split('?')[0].replace(/\/+$/, '');
+      const PASSWORD_ROTATION_ALLOWED_PATHS = new Set([
+        '/api/auth/me',
+        '/api/auth/logout',
+        '/api/auth/change-password',
+        '/api/auth/mfa/status',
+      ]);
+      if (
+        staffAccount.mustChangePassword === true &&
+        !PASSWORD_ROTATION_ALLOWED_PATHS.has(normalizedReqPath)
+      ) {
+        sendApiError(
+          req,
+          res,
+          403,
+          'PASSWORD_CHANGE_REQUIRED',
+          'Tài khoản đang dùng mật khẩu tạm thời. Vui lòng đổi mật khẩu cá nhân trước khi thực hiện thao tác khác.',
+        );
+        return;
+      }
+
       claims.role = staffAccount.role;
       claims.name = staffAccount.name;
       claims.userId = staffAccount.userId || staffAccount.code;
@@ -2118,6 +2185,9 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           passwordHash,
           status: 'active',
           tokenVersion: 1,
+          mustChangePassword: false,
+          passwordChangedAt: nowIso,
+          inviteStatus: null,
           mfaEnabled: false,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -2190,6 +2260,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           platform: result.platform,
           mfaEnabled: false,
           mfaVerified: false,
+          mustChangePassword: false,
         },
         token: result.token,
         platform: result.platform,
@@ -2278,6 +2349,11 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           passwordHash,
           status: 'active',
           tokenVersion: (existing?.tokenVersion ?? 1) + 1,
+          mustChangePassword: false,
+          passwordChangedAt: nowIso,
+          inviteTokenHash: null,
+          inviteExpiresAt: null,
+          inviteStatus: null,
           mfaEnabled: false,
           mfaSecretEnc: null,
           mfaPendingSecretEnc: null,
@@ -2441,7 +2517,33 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
             res,
             401,
             'INVALID_CREDENTIALS',
-            'Mật khẩu không chính xác. Vui lòng kiểm tra lại thông tin Admin đã gửi.',
+            'Mật khẩu không chính xác. Vui lòng kiểm tra lại thông tin đã cấp.',
+          );
+          return;
+        }
+
+        const isLegacyUnrotatedAccount =
+          !account.passwordChangedAt &&
+          account.mustChangePassword === undefined &&
+          Boolean(account.legacyDobCredentialFlag || account.birthDate);
+        const submittedMatchesBirthDate = isPasswordDerivedFromBirthDate(
+          rawPassword,
+          account.birthDate,
+        );
+        if (isLegacyUnrotatedAccount && (nodeEnv === 'production' || submittedMatchesBirthDate)) {
+          await recordAuditEvent(req, {
+            eventType: 'staff_login',
+            actorEmail: account.email,
+            actorId: account.userId || account.code,
+            outcome: 'blocked',
+            detail: { reason: 'legacy_dob_credential_expired' },
+          });
+          sendApiError(
+            req,
+            res,
+            403,
+            'LEGACY_CREDENTIAL_EXPIRED',
+            'Tài khoản đang sử dụng mật khẩu ngày sinh cũ không còn được phép. Vui lòng liên hệ Quản trị viên (AD) để cấp lại mã mời 1 lần.',
           );
           return;
         }
@@ -2453,6 +2555,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
       }
 
       const staffUserId = account.userId || account.code;
+      const mustChangePassword = Boolean(account.mustChangePassword);
 
       // Require second factor challenge BEFORE issuing full session if MFA is enrolled
       if (account.mfaEnabled && account.mfaSecretEnc) {
@@ -2485,6 +2588,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
             platform,
             mfaEnabled: true,
             mfaVerified: false,
+            mustChangePassword,
           },
           platform,
           message: 'Vui lòng nhập mã xác thực 2 bước (TOTP) hoặc mã khôi phục.',
@@ -2521,7 +2625,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         actorEmail: account.email,
         actorId: staffUserId,
         outcome: 'success',
-        detail: { role: account.role, platform, mfaVerified: false },
+        detail: { role: account.role, platform, mfaVerified: false, mustChangePassword },
       });
 
       res.json({
@@ -2535,6 +2639,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           platform,
           mfaEnabled: false,
           mfaVerified: false,
+          mustChangePassword,
         },
         token,
         platform,
@@ -2694,6 +2799,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           platform: claims.platform,
           mfaEnabled: true,
           mfaVerified: true,
+          mustChangePassword: Boolean(req.staffAccount.mustChangePassword),
         },
       });
     }),
@@ -2841,6 +2947,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           platform: challenge.platform,
           mfaEnabled: true,
           mfaVerified: true,
+          mustChangePassword: Boolean(account.mustChangePassword),
         },
         token,
         platform: challenge.platform,
@@ -2882,6 +2989,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           platform: claims.platform,
           mfaEnabled: Boolean(req.staffAccount?.mfaEnabled),
           mfaVerified: Boolean(claims.mfaVerified),
+          mustChangePassword: Boolean(req.staffAccount?.mustChangePassword),
         },
         storageEngine: 'mongodb',
       });
@@ -2912,7 +3020,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
     }),
   );
 
-  // 2c-ii. Staff Self-Service Password Change (allows staff to replace initial DOB password with personal strong password)
+  // 2c-ii. Staff Self-Service Password Change (rotates one-time temporary password to personal strong password)
   app.post(
     '/api/auth/change-password',
     authRateLimiter,
@@ -2978,9 +3086,18 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         return;
       }
 
-      const pwError = validateStrongPassword(newPassword);
-      if (pwError) {
-        sendApiError(req, res, 400, 'WEAK_PASSWORD', pwError);
+      const strengthCheck = validateStaffCredentialStrength(newPassword, {
+        birthDate: existing.birthDate,
+        email: claims.email,
+      });
+      if (!strengthCheck.valid) {
+        sendApiError(
+          req,
+          res,
+          400,
+          strengthCheck.code || 'WEAK_PASSWORD',
+          strengthCheck.error || 'Mật khẩu mới chưa đủ mạnh hoặc không được dùng ngày sinh.',
+        );
         return;
       }
 
@@ -3016,6 +3133,12 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         salt,
         passwordHash,
         tokenVersion: nextTokenVersion,
+        mustChangePassword: false,
+        inviteTokenHash: null,
+        inviteExpiresAt: null,
+        inviteStatus:
+          existing.inviteStatus === 'pending' ? 'accepted' : (existing.inviteStatus ?? null),
+        legacyDobCredentialFlag: false,
         passwordChangedAt: nowIso,
         updatedAt: nowIso,
       };
@@ -3051,7 +3174,259 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         ok: true,
         token,
         passwordChangedAt: nowIso,
+        user: {
+          userId: claims.userId,
+          name: updatedDoc.name,
+          email: claims.email,
+          role: updatedDoc.role,
+          provider: claims.provider,
+          platform: claims.platform,
+          mfaEnabled: Boolean(updatedDoc.mfaEnabled),
+          mfaVerified: Boolean(claims.mfaVerified),
+          mustChangePassword: false,
+        },
         message: 'Đã đổi mật khẩu thành công. Bạn có thể dùng mật khẩu mới cho các lần đăng nhập tiếp theo.',
+      });
+    }),
+  );
+
+  // 2c-iii. Single-Use Time-Limited Staff Invite Activation
+  app.post(
+    '/api/auth/accept-invite',
+    authRateLimiter,
+    asyncHandler(async (req: AuthedRequest, res: Response) => {
+      const ip = getRequestIp(req);
+      const body = req.body as Record<string, unknown>;
+      const rawEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const rawInviteToken =
+        typeof body?.inviteToken === 'string' ? body.inviteToken.trim() : '';
+      const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
+      const confirmPassword =
+        typeof body?.confirmPassword === 'string' ? body.confirmPassword : undefined;
+      const rawPlatform = typeof body?.platform === 'string' ? body.platform.trim() : 'website';
+      const rememberMe = body?.rememberMe !== false;
+
+      if (!EMAIL_REGEX.test(rawEmail) || rawEmail.length > 160) {
+        sendApiError(req, res, 400, 'INVALID_EMAIL', 'Vui lòng nhập email tài khoản hợp lệ.');
+        return;
+      }
+
+      const lockout = await checkLoginLockout(ip, `invite:${rawEmail}`);
+      if (lockout.locked) {
+        res.setHeader('Retry-After', String(lockout.retryAfterSec));
+        sendApiError(
+          req,
+          res,
+          429,
+          'RATE_LIMITED',
+          `Thử kích hoạt mã mời sai quá nhiều lần. Vui lòng thử lại sau ${lockout.retryAfterSec} giây.`,
+        );
+        return;
+      }
+
+      if (!rawInviteToken || rawInviteToken.length < 16) {
+        sendApiError(req, res, 400, 'INVALID_INVITE_TOKEN', 'Mã mời kích hoạt không hợp lệ.');
+        return;
+      }
+      if (!VALID_PLATFORMS.has(rawPlatform)) {
+        sendApiError(req, res, 400, 'INVALID_PLATFORM', 'Invalid client platform.');
+        return;
+      }
+
+      await requireMongoDb();
+      const account = await findStaffAccountByEmail(rawEmail);
+      if (!account) {
+        await recordFailedLoginAttempt(ip, `invite:${rawEmail}`);
+        sendApiError(
+          req,
+          res,
+          401,
+          'INVALID_INVITE_TOKEN',
+          'Email hoặc mã mời kích hoạt không hợp lệ.',
+        );
+        return;
+      }
+      if (account.status !== 'active') {
+        sendApiError(req, res, 403, 'ACCOUNT_DISABLED', 'Tài khoản này đang bị tạm khóa.');
+        return;
+      }
+      if (account.inviteStatus !== 'pending' || !account.inviteTokenHash) {
+        await recordFailedLoginAttempt(ip, `invite:${rawEmail}`);
+        sendApiError(
+          req,
+          res,
+          401,
+          'INVITE_REVOKED_OR_USED',
+          'Mã mời đã được sử dụng hoặc đã bị Admin thu hồi. Vui lòng yêu cầu cấp lại.',
+        );
+        return;
+      }
+      if (!account.inviteExpiresAt || Date.now() > Date.parse(account.inviteExpiresAt)) {
+        sendApiError(
+          req,
+          res,
+          410,
+          'INVITE_EXPIRED',
+          'Mã mời kích hoạt đã hết hạn. Vui lòng liên hệ Quản trị viên (AD) để cấp lại.',
+        );
+        return;
+      }
+
+      const candidateHash = hashInviteToken(rawInviteToken);
+      const aBuf = Buffer.from(candidateHash, 'utf8');
+      const bBuf = Buffer.from(account.inviteTokenHash, 'utf8');
+      if (aBuf.length !== bBuf.length || !crypto.timingSafeEqual(aBuf, bBuf)) {
+        await recordFailedLoginAttempt(ip, `invite:${rawEmail}`);
+        await recordAuditEvent(req, {
+          eventType: 'staff_invite_accept',
+          targetEmail: rawEmail,
+          outcome: 'failure',
+          detail: { reason: 'token_mismatch' },
+        });
+        sendApiError(req, res, 401, 'INVALID_INVITE_TOKEN', 'Mã mời kích hoạt không chính xác.');
+        return;
+      }
+
+      const strengthCheck = validateStaffCredentialStrength(newPassword, {
+        birthDate: account.birthDate,
+        email: account.email,
+      });
+      if (!strengthCheck.valid) {
+        sendApiError(
+          req,
+          res,
+          400,
+          strengthCheck.code || 'WEAK_PASSWORD',
+          strengthCheck.error || 'Mật khẩu mới không đạt yêu cầu bảo mật.',
+        );
+        return;
+      }
+      if (confirmPassword !== undefined && confirmPassword !== newPassword) {
+        sendApiError(
+          req,
+          res,
+          400,
+          'PASSWORD_CONFIRM_MISMATCH',
+          'Xác nhận mật khẩu mới chưa khớp.',
+        );
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const { salt, passwordHash } = hashPasswordWithSalt(newPassword);
+      const nextTokenVersion = (account.tokenVersion ?? 1) + 1;
+      const updatedDoc: StaffAccountDoc = {
+        ...account,
+        userId: account.userId || account.code,
+        salt,
+        passwordHash,
+        tokenVersion: nextTokenVersion,
+        mustChangePassword: false,
+        inviteTokenHash: null,
+        inviteExpiresAt: null,
+        inviteStatus: 'accepted',
+        legacyDobCredentialFlag: false,
+        passwordChangedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await saveStaffAccountToStore(updatedDoc);
+      await clearFailedLoginAttempts(ip, `invite:${rawEmail}`);
+
+      const platform = rawPlatform as 'website' | 'mobile';
+      const staffUserId = updatedDoc.userId || updatedDoc.code;
+
+      if (updatedDoc.mfaEnabled && updatedDoc.mfaSecretEnc) {
+        const challengeToken = signMfaChallengeToken({
+          userId: staffUserId,
+          email: updatedDoc.email,
+          name: updatedDoc.name,
+          role: updatedDoc.role,
+          platform,
+          tokenVersion: nextTokenVersion,
+          rememberMe,
+        });
+        await recordAuditEvent(req, {
+          eventType: 'staff_invite_accept',
+          actorEmail: updatedDoc.email,
+          actorId: staffUserId,
+          targetEmail: updatedDoc.email,
+          outcome: 'success',
+          detail: { mfaRequired: true },
+        });
+        res.json({
+          ok: true,
+          mfaRequired: true,
+          challengeToken,
+          user: {
+            userId: staffUserId,
+            name: updatedDoc.name,
+            email: updatedDoc.email,
+            role: updatedDoc.role,
+            provider: 'password',
+            platform,
+            mfaEnabled: true,
+            mfaVerified: false,
+            mustChangePassword: false,
+          },
+          platform,
+          message: 'Đã kích hoạt tài khoản và đặt mật khẩu mới. Vui lòng hoàn tất xác thực TOTP MFA.',
+        });
+        return;
+      }
+
+      const { token } = signSessionToken({
+        userId: staffUserId,
+        authKind: 'staff',
+        email: updatedDoc.email,
+        name: updatedDoc.name,
+        role: updatedDoc.role,
+        platform,
+        provider: 'password',
+        tokenVersion: nextTokenVersion,
+        rememberMe,
+        mfaVerified: false,
+      });
+      await upsertUnifiedUserInMongo({
+        userId: staffUserId,
+        accountType: 'staff',
+        name: updatedDoc.name,
+        email: updatedDoc.email,
+        role: updatedDoc.role,
+        provider: 'password',
+        platform,
+      });
+      setSessionCookie(req, res, token, rememberMe);
+
+      await recordAuditEvent(req, {
+        eventType: 'staff_invite_accept',
+        actorEmail: updatedDoc.email,
+        actorId: staffUserId,
+        targetEmail: updatedDoc.email,
+        resourceType: 'staff_account',
+        resourceId: staffUserId,
+        outcome: 'success',
+        detail: { tokenVersion: nextTokenVersion },
+      });
+
+      res.json({
+        ok: true,
+        mfaRequired: false,
+        user: {
+          userId: staffUserId,
+          name: updatedDoc.name,
+          email: updatedDoc.email,
+          role: updatedDoc.role,
+          provider: 'password',
+          platform,
+          mfaEnabled: false,
+          mfaVerified: false,
+          mustChangePassword: false,
+        },
+        token,
+        platform,
+        storageEngine: 'mongodb',
+        persistedInMongo: true,
+        message: 'Đã kích hoạt tài khoản thành công với mật khẩu cá nhân mới.',
       });
     }),
   );
@@ -3079,7 +3454,12 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
       const rawName = typeof body?.name === 'string' ? body.name.trim() : '';
       const rawEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
       const rawBirthDate = typeof body?.birthDate === 'string' ? body.birthDate.trim() : '';
-      const rawPassword = typeof body?.password === 'string' ? body.password : '';
+      const suppliedTempPassword =
+        typeof body?.temporaryPassword === 'string' && body.temporaryPassword.trim()
+          ? body.temporaryPassword.trim()
+          : typeof body?.password === 'string' && body.password.trim()
+            ? body.password.trim()
+            : '';
       const rawRole = typeof body?.role === 'string' ? body.role.trim().toUpperCase() : '';
       const rawCreatedDate =
         typeof body?.createdDate === 'string' ? body.createdDate.trim() : '';
@@ -3140,16 +3520,26 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         );
         return;
       }
-      const dobPwCheck = validateStaffBirthDatePassword(rawPassword, rawBirthDate);
-      if (!dobPwCheck.valid || !dobPwCheck.normalizedBirthDate) {
-        sendApiError(
-          req,
-          res,
-          400,
-          dobPwCheck.code || 'BIRTH_DATE_PASSWORD_MISMATCH',
-          dobPwCheck.error || 'Mật khẩu cấp phải đúng 8 chữ số theo ngày tháng năm sinh.',
-        );
-        return;
+
+      let temporaryPassword = '';
+      if (suppliedTempPassword) {
+        const pwCheck = validateStaffCredentialStrength(suppliedTempPassword, {
+          birthDate: rawBirthDate,
+          email: rawEmail,
+        });
+        if (!pwCheck.valid) {
+          sendApiError(
+            req,
+            res,
+            400,
+            pwCheck.code || 'WEAK_PASSWORD',
+            pwCheck.error || 'Mật khẩu tạm không đạt yêu cầu bảo mật hoặc bị cấm dùng ngày sinh.',
+          );
+          return;
+        }
+        temporaryPassword = suppliedTempPassword;
+      } else {
+        temporaryPassword = generateTemporaryStaffPassword(14);
       }
 
       await requireMongoDb();
@@ -3161,7 +3551,8 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
 
       const userId = generateStableUserId('STF');
       const shortCodeSuffix = userId.slice(-4);
-      const { salt, passwordHash } = hashPasswordWithSalt(rawPassword);
+      const { salt, passwordHash } = hashPasswordWithSalt(temporaryPassword);
+      const { inviteToken, inviteTokenHash, inviteExpiresAt } = generateStaffInviteCredential();
       const nowIso = new Date().toISOString();
       const createdAtIso = rawCreatedDate
         ? rawCreatedDate === nowIso.slice(0, 10)
@@ -3175,11 +3566,18 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         name: rawName,
         email: rawEmail,
         role: rawRole,
-        birthDate: dobPwCheck.normalizedBirthDate,
+        birthDate: null,
         salt,
         passwordHash,
         status: 'active',
         tokenVersion: 1,
+        mustChangePassword: true,
+        passwordChangedAt: null,
+        inviteTokenHash,
+        inviteExpiresAt,
+        inviteStatus: 'pending',
+        inviteCreatedAt: nowIso,
+        legacyDobCredentialFlag: false,
         departmentId,
         managerId,
         position,
@@ -3198,12 +3596,19 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         resourceType: 'staff_account',
         resourceId: userId,
         outcome: 'success',
-        detail: { role: rawRole },
+        detail: { role: rawRole, mustChangePassword: true, inviteExpiresAt },
       });
       res.status(201).json({
         account: toPublicStaffAccount(newDoc),
+        onboardingCredential: {
+          temporaryPassword,
+          inviteToken,
+          expiresAt: inviteExpiresAt,
+          mustChangePassword: true,
+          singleUse: true,
+        },
         persistedInMongo: true,
-        message: `Đã cấp tài khoản ${newDoc.code} (${rawRole}) cho ${rawEmail}.`,
+        message: `Đã cấp tài khoản ${newDoc.code} (${rawRole}) cho ${rawEmail}. Mật khẩu tạm & mã mời 1 lần hết hạn lúc ${inviteExpiresAt}.`,
       });
     }),
   );
@@ -3223,22 +3628,13 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
 
       const { db } = await requireMongoDb();
       const body = req.body as Record<string, unknown>;
-      const newPassword = typeof body?.password === 'string' ? body.password : '';
-      const rawBirthDate = typeof body?.birthDate === 'string' ? body.birthDate.trim() : '';
-      let normalizedProvidedBirthDate: string | null = null;
-      if (rawBirthDate) {
-        normalizedProvidedBirthDate = normalizeBirthDateInput(rawBirthDate);
-        if (!normalizedProvidedBirthDate) {
-          sendApiError(
-            req,
-            res,
-            400,
-            'INVALID_BIRTH_DATE',
-            'Vui lòng nhập ngày tháng năm sinh hợp lệ của nhân viên (không lớn hơn ngày hiện tại).',
-          );
-          return;
-        }
-      }
+      const suppliedTempPassword =
+        typeof body?.temporaryPassword === 'string' && body.temporaryPassword.trim()
+          ? body.temporaryPassword.trim()
+          : typeof body?.password === 'string' && body.password.trim()
+            ? body.password.trim()
+            : '';
+      const requestAutoReset = body?.resetPassword === true;
 
       const mutationResult = await runWithAdminMutationMutex(async () => {
         const existing = await findStaffAccountByEmail(targetEmail);
@@ -3246,21 +3642,24 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           return { kind: 'not_found' as const };
         }
 
-        const effectiveBirthDate = normalizedProvidedBirthDate || existing.birthDate || '';
-        if (newPassword) {
-          if (!effectiveBirthDate) {
-            return { kind: 'birth_date_required' as const };
-          }
-          const dobPwCheck = validateStaffBirthDatePassword(newPassword, effectiveBirthDate);
-          if (!dobPwCheck.valid) {
+        let issuedTempPassword: string | null = null;
+        if (suppliedTempPassword) {
+          const pwCheck = validateStaffCredentialStrength(suppliedTempPassword, {
+            birthDate: existing.birthDate,
+            email: targetEmail,
+          });
+          if (!pwCheck.valid) {
             return {
-              kind: 'dob_password_mismatch' as const,
-              code: dobPwCheck.code || 'BIRTH_DATE_PASSWORD_MISMATCH',
+              kind: 'invalid_password' as const,
+              code: pwCheck.code || 'WEAK_PASSWORD',
               message:
-                dobPwCheck.error ||
-                'Mật khẩu cấp lại phải đúng 8 chữ số theo ngày tháng năm sinh.',
+                pwCheck.error ||
+                'Mật khẩu cấp lại không đạt yêu cầu bảo mật hoặc bị cấm dùng ngày sinh.',
             };
           }
+          issuedTempPassword = suppliedTempPassword;
+        } else if (requestAutoReset) {
+          issuedTempPassword = generateTemporaryStaffPassword(14);
         }
 
         const nextRole =
@@ -3283,44 +3682,52 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           }
         }
 
-        const creds = newPassword
-          ? hashPasswordWithSalt(newPassword)
+        const nowIso = new Date().toISOString();
+        const creds = issuedTempPassword
+          ? hashPasswordWithSalt(issuedTempPassword)
           : { salt: existing.salt, passwordHash: existing.passwordHash };
 
+        const inviteCredential = issuedTempPassword ? generateStaffInviteCredential() : null;
         const shouldBumpVersion =
-          nextRole !== existing.role || nextStatus !== existing.status || Boolean(newPassword);
+          nextRole !== existing.role || nextStatus !== existing.status || Boolean(issuedTempPassword);
 
         const updatedDoc: StaffAccountDoc = {
           ...existing,
           userId: existing.userId || existing.code,
           role: nextRole,
           status: nextStatus,
-          birthDate: normalizedProvidedBirthDate ?? existing.birthDate ?? null,
           salt: creds.salt,
           passwordHash: creds.passwordHash,
+          mustChangePassword: issuedTempPassword ? true : existing.mustChangePassword,
+          inviteTokenHash: inviteCredential
+            ? inviteCredential.inviteTokenHash
+            : (existing.inviteTokenHash ?? null),
+          inviteExpiresAt: inviteCredential
+            ? inviteCredential.inviteExpiresAt
+            : (existing.inviteExpiresAt ?? null),
+          inviteStatus: inviteCredential ? 'pending' : (existing.inviteStatus ?? null),
+          inviteCreatedAt: inviteCredential ? nowIso : (existing.inviteCreatedAt ?? null),
+          legacyDobCredentialFlag: issuedTempPassword ? false : existing.legacyDobCredentialFlag,
           tokenVersion: (existing.tokenVersion ?? 1) + (shouldBumpVersion ? 1 : 0),
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowIso,
         };
 
         await saveStaffAccountToStore(updatedDoc);
-        return { kind: 'updated' as const, updatedDoc, nextRole, nextStatus };
+        return {
+          kind: 'updated' as const,
+          updatedDoc,
+          nextRole,
+          nextStatus,
+          issuedTempPassword,
+          inviteCredential,
+        };
       });
 
       if (mutationResult.kind === 'not_found') {
         sendApiError(req, res, 404, 'STAFF_NOT_FOUND', 'Không tìm thấy tài khoản cần cập nhật.');
         return;
       }
-      if (mutationResult.kind === 'birth_date_required') {
-        sendApiError(
-          req,
-          res,
-          400,
-          'BIRTH_DATE_REQUIRED',
-          'Vui lòng nhập ngày tháng năm sinh của nhân viên để đặt lại mật khẩu đúng 8 số theo ngày sinh.',
-        );
-        return;
-      }
-      if (mutationResult.kind === 'dob_password_mismatch') {
+      if (mutationResult.kind === 'invalid_password') {
         sendApiError(req, res, 400, mutationResult.code, mutationResult.message);
         return;
       }
@@ -3352,7 +3759,7 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         return;
       }
 
-      const { updatedDoc, nextRole, nextStatus } = mutationResult;
+      const { updatedDoc, nextRole, nextStatus, issuedTempPassword, inviteCredential } = mutationResult;
       await recordAuditEvent(req, {
         eventType: 'staff_update',
         actorEmail: claims.email,
@@ -3364,14 +3771,143 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         detail: {
           nextRole,
           nextStatus,
-          passwordReset: Boolean(newPassword),
+          passwordReset: Boolean(issuedTempPassword),
           tokenVersion: updatedDoc.tokenVersion,
         },
       });
       res.json({
         account: toPublicStaffAccount(updatedDoc),
+        ...(issuedTempPassword && inviteCredential
+          ? {
+              onboardingCredential: {
+                temporaryPassword: issuedTempPassword,
+                inviteToken: inviteCredential.inviteToken,
+                expiresAt: inviteCredential.inviteExpiresAt,
+                mustChangePassword: true,
+                singleUse: true,
+              },
+            }
+          : {}),
         persistedInMongo: true,
         message: `Đã cập nhật tài khoản ${updatedDoc.email} (${updatedDoc.role}).`,
+      });
+    }),
+  );
+
+  app.post(
+    '/api/admin/staff-accounts/:email/reissue-invite',
+    requireSession,
+    requireAdminSession,
+    requireStaffMfaVerified,
+    asyncHandler(async (req: AuthedRequest, res: Response) => {
+      const claims = req.sessionUser!;
+      const targetEmail = decodeURIComponent(req.params.email || '').trim().toLowerCase();
+      if (!EMAIL_REGEX.test(targetEmail)) {
+        sendApiError(req, res, 400, 'INVALID_EMAIL', 'Email tài khoản không hợp lệ.');
+        return;
+      }
+      const existing = await findStaffAccountByEmail(targetEmail);
+      if (!existing) {
+        sendApiError(req, res, 404, 'STAFF_NOT_FOUND', 'Không tìm thấy tài khoản nhân sự.');
+        return;
+      }
+      if (existing.status !== 'active') {
+        sendApiError(
+          req,
+          res,
+          400,
+          'ACCOUNT_DISABLED',
+          'Không thể cấp lại lời mời cho tài khoản đang bị vô hiệu hóa.',
+        );
+        return;
+      }
+
+      const temporaryPassword = generateTemporaryStaffPassword(14);
+      const { salt, passwordHash } = hashPasswordWithSalt(temporaryPassword);
+      const { inviteToken, inviteTokenHash, inviteExpiresAt } = generateStaffInviteCredential();
+      const nowIso = new Date().toISOString();
+      const nextTokenVersion = (existing.tokenVersion ?? 1) + 1;
+
+      const updatedDoc: StaffAccountDoc = {
+        ...existing,
+        userId: existing.userId || existing.code,
+        salt,
+        passwordHash,
+        tokenVersion: nextTokenVersion,
+        mustChangePassword: true,
+        inviteTokenHash,
+        inviteExpiresAt,
+        inviteStatus: 'pending',
+        inviteCreatedAt: nowIso,
+        legacyDobCredentialFlag: false,
+        updatedAt: nowIso,
+      };
+      await saveStaffAccountToStore(updatedDoc);
+      await recordAuditEvent(req, {
+        eventType: 'staff_invite_reissued',
+        actorEmail: claims.email,
+        actorId: claims.userId,
+        targetEmail,
+        resourceType: 'staff_account',
+        resourceId: updatedDoc.userId || updatedDoc.code,
+        outcome: 'success',
+        detail: { inviteExpiresAt, tokenVersion: nextTokenVersion },
+      });
+
+      res.json({
+        account: toPublicStaffAccount(updatedDoc),
+        onboardingCredential: {
+          temporaryPassword,
+          inviteToken,
+          expiresAt: inviteExpiresAt,
+          mustChangePassword: true,
+          singleUse: true,
+        },
+        message: `Đã cấp lại mật khẩu tạm & mã mời 1 lần cho ${targetEmail} (hết hạn ${inviteExpiresAt}).`,
+      });
+    }),
+  );
+
+  app.post(
+    '/api/admin/staff-accounts/:email/revoke-invite',
+    requireSession,
+    requireAdminSession,
+    requireStaffMfaVerified,
+    asyncHandler(async (req: AuthedRequest, res: Response) => {
+      const claims = req.sessionUser!;
+      const targetEmail = decodeURIComponent(req.params.email || '').trim().toLowerCase();
+      const existing = await findStaffAccountByEmail(targetEmail);
+      if (!existing) {
+        sendApiError(req, res, 404, 'STAFF_NOT_FOUND', 'Không tìm thấy tài khoản nhân sự.');
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextTokenVersion = (existing.tokenVersion ?? 1) + 1;
+      const updatedDoc: StaffAccountDoc = {
+        ...existing,
+        userId: existing.userId || existing.code,
+        inviteTokenHash: null,
+        inviteExpiresAt: null,
+        inviteStatus: 'revoked',
+        tokenVersion: nextTokenVersion,
+        updatedAt: nowIso,
+      };
+      await saveStaffAccountToStore(updatedDoc);
+      await recordAuditEvent(req, {
+        eventType: 'staff_invite_revoked',
+        actorEmail: claims.email,
+        actorId: claims.userId,
+        targetEmail,
+        resourceType: 'staff_account',
+        resourceId: updatedDoc.userId || updatedDoc.code,
+        outcome: 'success',
+        detail: { tokenVersion: nextTokenVersion },
+      });
+
+      res.json({
+        account: toPublicStaffAccount(updatedDoc),
+        message: `Đã thu hồi mã mời kích hoạt và phiên cũ của ${targetEmail}.`,
       });
     }),
   );
@@ -4464,14 +5000,24 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
           `Email đăng nhập phải theo định dạng ${expected || '<ten>.<role>@lsstudio.com'}.`,
         );
       }
-      const dobPwCheck = validateStaffBirthDatePassword(input.password, input.birthDate ?? '');
-      if (!dobPwCheck.valid || !dobPwCheck.normalizedBirthDate) {
-        throw new AppError(
-          400,
-          dobPwCheck.code || 'BIRTH_DATE_PASSWORD_MISMATCH',
-          dobPwCheck.error || 'Mật khẩu cấp phải đúng 8 chữ số theo ngày tháng năm sinh.',
-        );
+
+      let temporaryPassword = '';
+      if (input.temporaryPassword && input.temporaryPassword.trim()) {
+        const pwCheck = validateStaffCredentialStrength(input.temporaryPassword.trim(), {
+          email: normalizedEmail,
+        });
+        if (!pwCheck.valid) {
+          throw new AppError(
+            400,
+            pwCheck.code || 'WEAK_PASSWORD',
+            pwCheck.error || 'Mật khẩu tạm không đạt yêu cầu bảo mật hoặc bị cấm dùng ngày sinh.',
+          );
+        }
+        temporaryPassword = input.temporaryPassword.trim();
+      } else {
+        temporaryPassword = generateTemporaryStaffPassword(14);
       }
+
       await requireMongoDb();
       const existing = await findStaffAccountByEmail(normalizedEmail);
       if (existing) {
@@ -4479,7 +5025,8 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
       }
       const userId = generateStableUserId('STF');
       const code = `${input.role}-${userId.slice(-4)}`;
-      const { salt, passwordHash } = hashPasswordWithSalt(input.password);
+      const { salt, passwordHash } = hashPasswordWithSalt(temporaryPassword);
+      const { inviteToken, inviteTokenHash, inviteExpiresAt } = generateStaffInviteCredential();
       const nowIso = new Date().toISOString();
       await saveStaffAccountToStore({
         userId,
@@ -4487,11 +5034,18 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         name: input.name,
         email: normalizedEmail,
         role: input.role,
-        birthDate: dobPwCheck.normalizedBirthDate,
+        birthDate: null,
         salt,
         passwordHash,
         status: 'active',
         tokenVersion: 1,
+        mustChangePassword: true,
+        passwordChangedAt: null,
+        inviteTokenHash,
+        inviteExpiresAt,
+        inviteStatus: 'pending',
+        inviteCreatedAt: nowIso,
+        legacyDobCredentialFlag: false,
         departmentId: input.departmentId ?? null,
         position: input.position ?? null,
         mfaEnabled: false,
@@ -4499,7 +5053,19 @@ export async function createAstraApp(options: CreateAppOptions = {}) {
         updatedAt: nowIso,
         createdByEmail: input.createdByEmail,
       });
-      return { userId, code, email: normalizedEmail, role: input.role };
+      return {
+        userId,
+        code,
+        email: normalizedEmail,
+        role: input.role,
+        onboardingCredential: {
+          temporaryPassword,
+          inviteToken,
+          expiresAt: inviteExpiresAt,
+          mustChangePassword: true,
+          singleUse: true,
+        },
+      };
     },
   };
 
@@ -4580,6 +5146,8 @@ async function runStartupSmokeCheck() {
     nodeEnv: 'production',
     mountVite: false,
     sessionSecret: process.env.SESSION_SECRET || 'astraai-ci-smoke-check-secret-min-32-chars',
+    mfaEncryptionKey:
+      process.env.MFA_ENCRYPTION_KEY || 'astraai-ci-smoke-check-mfa-key-min-32-chars',
     dbOverride: null,
   });
   const srv = await new Promise<ReturnType<typeof app.listen>>((resolve) => {

@@ -113,6 +113,7 @@ export interface AuthUser {
   platform?: 'website' | 'mobile';
   mfaEnabled?: boolean;
   mfaVerified?: boolean;
+  mustChangePassword?: boolean;
 }
 
 export interface SignUpInput {

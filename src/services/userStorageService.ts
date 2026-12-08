@@ -130,6 +130,14 @@ export interface MfaVerifyEnrollResponse {
   user: AuthUser;
 }
 
+export interface OnboardingCredentialHandoff {
+  temporaryPassword: string;
+  inviteToken: string;
+  expiresAt: string;
+  mustChangePassword: boolean;
+  singleUse: boolean;
+}
+
 export interface DashboardSettingsState {
   displayName: string;
   emailAlerts: boolean;
@@ -577,11 +585,15 @@ export async function fetchAdminStaffAccounts(): Promise<StaffAccountRecord[]> {
 export async function provisionStaffAccountAsAdmin(input: {
   name: string;
   email: string;
-  birthDate: string;
-  password: string;
   role: StaffRoleCode;
+  temporaryPassword?: string;
   createdDate?: string;
-}): Promise<{ account: StaffAccountRecord; persistedInMongo: boolean; message: string }> {
+}): Promise<{
+  account: StaffAccountRecord;
+  onboardingCredential?: OnboardingCredentialHandoff;
+  persistedInMongo: boolean;
+  message: string;
+}> {
   const res = await fetch('/api/admin/staff-accounts', {
     method: 'POST',
     credentials: 'include',
@@ -590,6 +602,7 @@ export async function provisionStaffAccountAsAdmin(input: {
   });
   const payload = (await parseJsonSafe(res)) as {
     account?: StaffAccountRecord;
+    onboardingCredential?: OnboardingCredentialHandoff;
     persistedInMongo?: boolean;
     message?: string;
   } | null;
@@ -612,6 +625,7 @@ export async function provisionStaffAccountAsAdmin(input: {
   }
   return {
     account: payload.account,
+    onboardingCredential: payload.onboardingCredential,
     persistedInMongo: Boolean(payload.persistedInMongo),
     message: payload.message || 'Đã cấp tài khoản thành công.',
   };
@@ -622,10 +636,14 @@ export async function updateStaffAccountAsAdmin(
   patch: {
     role?: StaffRoleCode;
     status?: StaffAccountStatus;
-    password?: string;
-    birthDate?: string;
+    temporaryPassword?: string;
+    resetPassword?: boolean;
   },
-): Promise<{ account: StaffAccountRecord; message: string }> {
+): Promise<{
+  account: StaffAccountRecord;
+  onboardingCredential?: OnboardingCredentialHandoff;
+  message: string;
+}> {
   const res = await fetch(`/api/admin/staff-accounts/${encodeURIComponent(email)}`, {
     method: 'PATCH',
     credentials: 'include',
@@ -634,6 +652,7 @@ export async function updateStaffAccountAsAdmin(
   });
   const payload = (await parseJsonSafe(res)) as {
     account?: StaffAccountRecord;
+    onboardingCredential?: OnboardingCredentialHandoff;
     message?: string;
   } | null;
   if (res.status === 401) {
@@ -652,7 +671,140 @@ export async function updateStaffAccountAsAdmin(
   }
   return {
     account: payload.account,
+    onboardingCredential: payload.onboardingCredential,
     message: payload.message || 'Đã cập nhật tài khoản.',
+  };
+}
+
+export async function reissueStaffInviteAsAdmin(email: string): Promise<{
+  account: StaffAccountRecord;
+  onboardingCredential?: OnboardingCredentialHandoff;
+  message: string;
+}> {
+  const res = await fetch(
+    `/api/admin/staff-accounts/${encodeURIComponent(email)}/reissue-invite`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({}),
+    },
+  );
+  const payload = (await parseJsonSafe(res)) as {
+    account?: StaffAccountRecord;
+    onboardingCredential?: OnboardingCredentialHandoff;
+    message?: string;
+  } | null;
+  if (!res.ok || !payload?.account) {
+    const err = extractApiError(payload, '');
+    if (res.status === 403 && !err.message) {
+      throw await diagnoseStaffForbiddenError('Không thể cấp lại lời mời cho tài khoản');
+    }
+    throw new ApiRequestError(
+      res.status,
+      err.code,
+      err.message || 'Không thể cấp lại lời mời.',
+    );
+  }
+  return {
+    account: payload.account,
+    onboardingCredential: payload.onboardingCredential,
+    message: payload.message || 'Đã cấp lại mật khẩu tạm & mã mời 1 lần.',
+  };
+}
+
+export async function revokeStaffInviteAsAdmin(email: string): Promise<{
+  account: StaffAccountRecord;
+  message: string;
+}> {
+  const res = await fetch(
+    `/api/admin/staff-accounts/${encodeURIComponent(email)}/revoke-invite`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({}),
+    },
+  );
+  const payload = (await parseJsonSafe(res)) as {
+    account?: StaffAccountRecord;
+    message?: string;
+  } | null;
+  if (!res.ok || !payload?.account) {
+    const err = extractApiError(payload, '');
+    if (res.status === 403 && !err.message) {
+      throw await diagnoseStaffForbiddenError('Không thể thu hồi mã mời');
+    }
+    throw new ApiRequestError(
+      res.status,
+      err.code,
+      err.message || 'Không thể thu hồi mã mời.',
+    );
+  }
+  return {
+    account: payload.account,
+    message: payload.message || 'Đã thu hồi mã mời.',
+  };
+}
+
+export async function acceptStaffInvite(input: {
+  email: string;
+  inviteToken: string;
+  newPassword: string;
+  confirmPassword: string;
+  rememberMe?: boolean;
+  platform?: ClientPlatform;
+}): Promise<StaffLoginResponse> {
+  const platform = input.platform ?? detectCurrentClientPlatform();
+  const res = await fetch('/api/auth/accept-invite', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: input.email.trim().toLowerCase(),
+      inviteToken: input.inviteToken.trim(),
+      newPassword: input.newPassword,
+      confirmPassword: input.confirmPassword,
+      rememberMe: input.rememberMe !== false,
+      platform,
+    }),
+  });
+  const payload = (await parseJsonSafe(res)) as {
+    mfaRequired?: boolean;
+    challengeToken?: string;
+    user?: AuthUser;
+    token?: string;
+    persistedInMongo?: boolean;
+    message?: string;
+  } | null;
+
+  if (res.ok && payload?.mfaRequired && payload.challengeToken && payload.user) {
+    return {
+      mfaRequired: true,
+      challengeToken: payload.challengeToken,
+      user: { ...payload.user, platform, provider: 'password' },
+      platform,
+      message: payload.message || 'Vui lòng hoàn tất xác thực TOTP MFA.',
+    };
+  }
+
+  if (!res.ok || !payload?.user || !payload.token) {
+    const err = extractApiError(
+      payload,
+      'Mã mời không hợp lệ, đã hết hạn hoặc đã bị thu hồi.',
+    );
+    throw new ApiRequestError(res.status, err.code, err.message);
+  }
+
+  setMemorySessionToken(payload.token);
+  return {
+    mfaRequired: false,
+    user: { ...payload.user, platform, provider: 'password' },
+    storageStatus: buildUnifiedStorageStatus(
+      platform,
+      Boolean(payload.persistedInMongo),
+      payload.message || 'Đã kích hoạt tài khoản thành công.',
+    ),
   };
 }
 
@@ -660,7 +812,7 @@ export async function changeStaffPassword(input: {
   currentPassword: string;
   newPassword: string;
   confirmPassword: string;
-}): Promise<{ ok: boolean; passwordChangedAt?: string; message: string }> {
+}): Promise<{ ok: boolean; passwordChangedAt?: string; user?: AuthUser; message: string }> {
   const res = await fetch('/api/auth/change-password', {
     method: 'POST',
     credentials: 'include',
@@ -671,6 +823,7 @@ export async function changeStaffPassword(input: {
     ok?: boolean;
     token?: string;
     passwordChangedAt?: string;
+    user?: AuthUser;
     message?: string;
   } | null;
   if (res.status === 401) {
@@ -687,6 +840,7 @@ export async function changeStaffPassword(input: {
   return {
     ok: true,
     passwordChangedAt: payload.passwordChangedAt,
+    user: payload.user,
     message: payload.message || 'Đã đổi mật khẩu thành công.',
   };
 }

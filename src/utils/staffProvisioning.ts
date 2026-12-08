@@ -6,24 +6,21 @@ import {
   isValidSignInRole,
 } from './heroData';
 import {
-  formatBirthDateLabel,
-  formatBirthDateTo8DigitPassword,
-  isValidBirthDateInput,
-  normalizeBirthDateInput,
-  validateStaffBirthDatePassword,
+  generateTemporaryStaffPassword,
+  isPasswordDerivedFromBirthDate,
+  validateStaffCredentialStrength,
   validateStaffSelfPasswordChange,
 } from '../server/staffPasswordRule';
 
 export {
-  formatBirthDateLabel,
-  formatBirthDateTo8DigitPassword,
-  isValidBirthDateInput,
-  normalizeBirthDateInput,
-  validateStaffBirthDatePassword,
+  generateTemporaryStaffPassword,
+  isPasswordDerivedFromBirthDate,
+  validateStaffCredentialStrength,
   validateStaffSelfPasswordChange,
 };
 
 export type StaffAccountStatus = 'active' | 'disabled';
+export type StaffInviteStatus = 'pending' | 'accepted' | 'revoked';
 
 export interface StaffAccountRecord {
   userId?: string;
@@ -32,8 +29,10 @@ export interface StaffAccountRecord {
   email: string;
   role: StaffRoleCode;
   status: StaffAccountStatus;
-  birthDate?: string | null;
+  mustChangePassword?: boolean;
   passwordChangedAt?: string | null;
+  inviteStatus?: StaffInviteStatus | null;
+  inviteExpiresAt?: string | null;
   mfaEnabled?: boolean;
   mfaEnrolledAt?: string | null;
   departmentId?: string | null;
@@ -46,10 +45,9 @@ export interface StaffAccountRecord {
 export interface StaffProvisionInput {
   name: string;
   email: string;
-  birthDate: string;
-  password: string;
   role: string;
   createdDate?: string;
+  temporaryPassword?: string;
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -148,18 +146,8 @@ export function formatCreatedDateLabel(isoOrDate: string, lang: 'VN' | 'ENG' = '
 }
 
 export function validateStrongPasswordClient(password: string): ValidationResult {
-  if (
-    password.length < 8 ||
-    password.length > 128 ||
-    !/[A-Za-z]/.test(password) ||
-    !/[0-9]/.test(password)
-  ) {
-    return {
-      valid: false,
-      error: 'Mật khẩu phải từ 8–128 ký tự, gồm ít nhất 1 chữ cái và 1 chữ số.',
-    };
-  }
-  return { valid: true };
+  const res = validateStaffCredentialStrength(password);
+  return res.valid ? { valid: true } : { valid: false, error: res.error };
 }
 
 export function validateStaffProvisionForm(input: StaffProvisionInput): ValidationResult {
@@ -200,35 +188,23 @@ export function validateStaffProvisionForm(input: StaffProvisionInput): Validati
     };
   }
 
-  const dobPwCheck = validateStaffBirthDatePassword(input.password, input.birthDate);
-  if (!dobPwCheck.valid) {
-    return {
-      valid: false,
-      error: dobPwCheck.error,
-    };
+  if (input.temporaryPassword !== undefined && input.temporaryPassword !== '') {
+    const pwCheck = validateStaffCredentialStrength(input.temporaryPassword, {
+      email: trimmedEmail,
+    });
+    if (!pwCheck.valid) {
+      return {
+        valid: false,
+        error: pwCheck.error,
+      };
+    }
   }
 
   return { valid: true };
 }
 
-export function generateReadableStaffPasscode(role: StaffRoleCode): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-  const suffixLength = 6;
-  const bytes = new Uint8Array(suffixLength);
-
-  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < suffixLength; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-
-  let suffix = '';
-  for (let i = 0; i < suffixLength; i += 1) {
-    suffix += alphabet[bytes[i] % alphabet.length];
-  }
-  return `${role}-${suffix}!`;
+export function generateReadableStaffPasscode(_role: StaffRoleCode): string {
+  return generateTemporaryStaffPassword(14);
 }
 
 export function formatProvisionedCredentialsNote(
@@ -236,27 +212,38 @@ export function formatProvisionedCredentialsNote(
     name: string;
     email: string;
     role: StaffRoleCode;
-    birthDate?: string | null;
     createdAt?: string;
+    inviteExpiresAt?: string | null;
   },
-  password: string,
+  handoff: { temporaryPassword?: string; inviteToken?: string },
   lang: 'VN' | 'ENG' = 'VN',
 ): string {
   const roleLabel = getUserRoleByCode(account.role).label;
-  const birthLine = account.birthDate
-    ? lang === 'ENG'
-      ? `\nDate of Birth: ${formatBirthDateLabel(account.birthDate, 'ENG')}`
-      : `\nNgày sinh: ${formatBirthDateLabel(account.birthDate, 'VN')}`
-    : '';
   const createdLine = account.createdAt
     ? lang === 'ENG'
       ? `\nCreated Date: ${formatCreatedDateLabel(account.createdAt, 'ENG')}`
       : `\nNgày tạo: ${formatCreatedDateLabel(account.createdAt, 'VN')}`
     : '';
+  const expiryLine = account.inviteExpiresAt
+    ? lang === 'ENG'
+      ? `\nExpires At: ${new Date(account.inviteExpiresAt).toISOString()}`
+      : `\nHiệu lực đến: ${new Date(account.inviteExpiresAt).toLocaleString('vi-VN')}`
+    : '';
+  const tempPwLine = handoff.temporaryPassword
+    ? lang === 'ENG'
+      ? `\nOne-Time Temporary Password: ${handoff.temporaryPassword}`
+      : `\nMật khẩu tạm (dùng 1 lần): ${handoff.temporaryPassword}`
+    : '';
+  const tokenLine = handoff.inviteToken
+    ? lang === 'ENG'
+      ? `\nOne-Time Activation Token: ${handoff.inviteToken}`
+      : `\nMã kích hoạt 1 lần: ${handoff.inviteToken}`
+    : '';
+
   if (lang === 'ENG') {
-    return `L&P Staff Account (${roleLabel} - ${account.role})\nName: ${account.name}\nEmail: ${account.email}${birthLine}\nPassword: ${password}${createdLine}\nNote: You can change your password anytime in Account Settings after signing in.`;
+    return `L&P Staff Onboarding (${roleLabel} - ${account.role})\nName: ${account.name}\nEmail: ${account.email}${tempPwLine}${tokenLine}${createdLine}${expiryLine}\nSecurity Notice: This credential/token is one-time only. You must set a new personal password on first login.`;
   }
-  return `Thông tin đăng nhập L&P (${roleLabel} - ${account.role})\nHọ tên: ${account.name}\nEmail: ${account.email}${birthLine}\nMật khẩu: ${password}${createdLine}\nLưu ý: Nhân viên có thể tự đổi mật khẩu trong mục Cài đặt tài khoản sau khi đăng nhập.`;
+  return `Thông tin kích hoạt tài khoản L&P (${roleLabel} - ${account.role})\nHọ tên: ${account.name}\nEmail: ${account.email}${tempPwLine}${tokenLine}${createdLine}${expiryLine}\nLưu ý bảo mật: Thông tin cấp lần đầu chỉ dùng 1 lần. Nhân viên bắt buộc đổi sang mật khẩu cá nhân ngay khi đăng nhập.`;
 }
 
 export function getProvisionableStaffRoles() {

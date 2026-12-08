@@ -1188,13 +1188,27 @@ export async function proposeHrOnboarding(input: {
   return data.onboardingApproval;
 }
 
+export interface HrOnboardingDecisionResponse {
+  onboardingApproval: HrOnboardingItem;
+  onboardingCredential?: {
+    temporaryPassword: string;
+    inviteToken: string;
+    expiresAt: string;
+    mustChangePassword: boolean;
+    singleUse: boolean;
+  };
+}
+
 export async function decideHrOnboarding(
   approvalId: string,
-  input: { decision: 'APPROVED' | 'REJECTED'; birthDate?: string; password?: string; note?: string },
-): Promise<HrOnboardingItem> {
-  const { data } = await apiRequest<{ onboardingApproval: HrOnboardingItem }>(
+  input: { decision: 'APPROVED' | 'REJECTED'; temporaryPassword?: string; note?: string },
+): Promise<HrOnboardingDecisionResponse> {
+  const { data } = await apiRequest<HrOnboardingDecisionResponse>(
     `/api/hr/onboarding-approvals/${encodeURIComponent(approvalId)}/decide`,
     { method: 'POST', body: input },
   );
-  return data.onboardingApproval;
+  return {
+    onboardingApproval: data.onboardingApproval,
+    onboardingCredential: data.onboardingCredential,
+  };
 }

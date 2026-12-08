@@ -5,15 +5,20 @@ import {
   BookOpen,
   CalendarDays,
   ChevronDown,
+  Eye,
+  EyeOff,
   Globe,
+  KeyRound,
   LayoutGrid,
   ListChecks,
+  Loader2,
   LogOut,
   Mail,
   Menu,
   MessageSquare,
   Search,
   Settings,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import { AuthUser, UserRoleCode } from '../../utils/heroData';
@@ -40,6 +45,7 @@ import {
 import {
   DashboardSettingsState,
   PersistedRoleRecord,
+  changeStaffPassword,
   fetchDashboardState,
   markDashboardNotificationsRead,
   saveDashboardSettings,
@@ -47,6 +53,7 @@ import {
   toggleScheduleSlotState,
   updateWorkspaceRecordStatus,
 } from '../../services/userStorageService';
+import { validateStaffSelfPasswordChange } from '../../utils/staffProvisioning';
 import {
   DashboardSummaryResponse,
   WorkflowNotificationItem,
@@ -62,6 +69,7 @@ interface RoleDashboardShellProps {
   storageStatus: StorageSyncStatus | null;
   onUpdateUserName: (nextName: string) => void;
   onUpdateMfaStatus?: (mfaEnabled: boolean, mfaVerified: boolean) => void;
+  onPasswordRotated?: (updatedUser?: AuthUser) => void;
   onRequestAdminSignIn?: () => void;
   onBackToWebsite: () => void;
   onSignOut: () => void;
@@ -111,6 +119,7 @@ export function RoleDashboardShell({
   storageStatus,
   onUpdateUserName,
   onUpdateMfaStatus,
+  onPasswordRotated,
   onRequestAdminSignIn,
   onBackToWebsite,
   onSignOut,
@@ -135,6 +144,14 @@ export function RoleDashboardShell({
   const [refreshingSummary, setRefreshingSummary] = useState(false);
   const [liveNotifications, setLiveNotifications] = useState<WorkflowNotificationItem[]>([]);
 
+  // Forced first-login password rotation gate state
+  const [gateCurrentPassword, setGateCurrentPassword] = useState('');
+  const [gateNewPassword, setGateNewPassword] = useState('');
+  const [gateConfirmPassword, setGateConfirmPassword] = useState('');
+  const [gateShowPasswords, setGateShowPasswords] = useState(false);
+  const [gateSubmitting, setGateSubmitting] = useState(false);
+  const [gateError, setGateError] = useState<string | null>(null);
+
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [messagesOpen, setMessagesOpen] = useState(false);
@@ -148,10 +165,16 @@ export function RoleDashboardShell({
     setActiveTab('overview');
     setSearchQuery('');
     setActionError(null);
-    setDashboardLoading(true);
     setDashboardError(null);
     setLiveSummary(null);
     setLiveNotifications([]);
+
+    if (user.mustChangePassword) {
+      setDashboardLoading(false);
+      return;
+    }
+
+    setDashboardLoading(true);
 
     void fetchDashboardState()
       .then(async (state) => {
@@ -213,7 +236,7 @@ export function RoleDashboardShell({
     return () => {
       cancelled = true;
     };
-  }, [user.email, user.role]);
+  }, [user.email, user.role, user.mustChangePassword]);
 
   const isVn = lang === 'VN';
   const config = localizeDashboardConfig(baseConfig, lang);
@@ -874,7 +897,208 @@ export function RoleDashboardShell({
 
           {/* Main Scrollable Dashboard Content */}
           <main className="flex-1 overflow-y-auto px-4 pt-5 pb-8 sm:px-7">
-            {activeTab === 'overview' ? (
+            {user.mustChangePassword ? (
+              <div
+                data-testid="forced-password-change-gate"
+                className="mx-auto mt-6 max-w-xl rounded-2xl border border-amber-200 bg-white p-6 shadow-sm sm:p-8"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                    <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-[#1E2545]">
+                      {isVn
+                        ? 'Bắt buộc đổi mật khẩu tạm trước khi sử dụng'
+                        : 'Mandatory Password Rotation Required'}
+                    </h2>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      {isVn
+                        ? 'Tài khoản nhân sự của bạn đang dùng mật khẩu cấp tạm thời. Vui lòng thiết lập mật khẩu cá nhân mạnh (tối thiểu 8 ký tự, gồm chữ cái và chữ số, không trùng ngày sinh hoặc chỉ 8 chữ số) để mở khóa cổng làm việc.'
+                        : 'Your staff account is using a temporary issued password. Set a strong personal password (at least 8 characters with letters and digits, not derived from birth date or 8 digits only) to unlock your workspace.'}
+                    </p>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setGateError(null);
+                    const check = validateStaffSelfPasswordChange({
+                      currentPassword: gateCurrentPassword,
+                      newPassword: gateNewPassword,
+                      confirmPassword: gateConfirmPassword,
+                      email: user.email,
+                      lang,
+                    });
+                    if (!check.valid) {
+                      setGateError(
+                        check.error ??
+                          (isVn
+                            ? 'Thông tin mật khẩu chưa đạt chuẩn bảo mật.'
+                            : 'Password does not meet security requirements.'),
+                      );
+                      return;
+                    }
+                    setGateSubmitting(true);
+                    try {
+                      const res = await changeStaffPassword({
+                        currentPassword: gateCurrentPassword,
+                        newPassword: gateNewPassword,
+                        confirmPassword: gateConfirmPassword,
+                      });
+                      setGateCurrentPassword('');
+                      setGateNewPassword('');
+                      setGateConfirmPassword('');
+                      onPasswordRotated?.(
+                        res.user ?? {
+                          ...user,
+                          mustChangePassword: false,
+                        },
+                      );
+                    } catch (err) {
+                      setGateError(
+                        err instanceof Error
+                          ? err.message
+                          : isVn
+                            ? 'Không thể đổi mật khẩu.'
+                            : 'Unable to rotate password.',
+                      );
+                    } finally {
+                      setGateSubmitting(false);
+                    }
+                  }}
+                  className="mt-6 space-y-4"
+                >
+                  <div>
+                    <label
+                      htmlFor="gate-current-password"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      {isVn ? 'Mật khẩu tạm hiện tại' : 'Current Temporary Password'}
+                    </label>
+                    <input
+                      id="gate-current-password"
+                      type={gateShowPasswords ? 'text' : 'password'}
+                      required
+                      value={gateCurrentPassword}
+                      onChange={(e) => {
+                        setGateCurrentPassword(e.target.value);
+                        setGateError(null);
+                      }}
+                      placeholder={
+                        isVn ? 'Nhập mật khẩu tạm Admin/HR đã cấp' : 'Enter issued temporary password'
+                      }
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8FAFF] px-3.5 py-2.5 text-sm text-[#1E2545] focus:border-[#4353C9] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="gate-new-password"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        {isVn ? 'Mật khẩu mới' : 'New Personal Password'}
+                      </label>
+                      <input
+                        id="gate-new-password"
+                        type={gateShowPasswords ? 'text' : 'password'}
+                        required
+                        value={gateNewPassword}
+                        onChange={(e) => {
+                          setGateNewPassword(e.target.value);
+                          setGateError(null);
+                        }}
+                        placeholder={isVn ? '≥8 ký tự (chữ + số)' : '8+ chars (letter + digit)'}
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8FAFF] px-3.5 py-2.5 text-sm text-[#1E2545] focus:border-[#4353C9] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="gate-confirm-password"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        {isVn ? 'Xác nhận mật khẩu mới' : 'Confirm New Password'}
+                      </label>
+                      <input
+                        id="gate-confirm-password"
+                        type={gateShowPasswords ? 'text' : 'password'}
+                        required
+                        value={gateConfirmPassword}
+                        onChange={(e) => {
+                          setGateConfirmPassword(e.target.value);
+                          setGateError(null);
+                        }}
+                        placeholder={isVn ? 'Nhập lại mật khẩu mới' : 'Re-enter new password'}
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F8FAFF] px-3.5 py-2.5 text-sm text-[#1E2545] focus:border-[#4353C9] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setGateShowPasswords((prev) => !prev)}
+                      className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#1E2545]"
+                    >
+                      {gateShowPasswords ? (
+                        <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>
+                        {gateShowPasswords
+                          ? isVn
+                            ? 'Ẩn mật khẩu'
+                            : 'Hide passwords'
+                          : isVn
+                            ? 'Hiện mật khẩu'
+                            : 'Show passwords'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {gateError && (
+                    <p role="alert" className="text-xs font-semibold text-rose-700">
+                      {gateError}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <button
+                      type="submit"
+                      disabled={gateSubmitting}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#2E3C96] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#222D75] disabled:opacity-60"
+                    >
+                      {gateSubmitting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <KeyRound className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <span>
+                        {gateSubmitting
+                          ? isVn
+                            ? 'Đang cập nhật...'
+                            : 'Updating...'
+                          : isVn
+                            ? 'Đổi mật khẩu & Mở khóa'
+                            : 'Rotate Password & Unlock'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onSignOut}
+                      className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      {isVn ? 'Đăng xuất' : 'Log Out'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            ) : activeTab === 'overview' ? (
               <DashboardOverview
                 userName={user.name}
                 lang={lang}
@@ -915,6 +1139,7 @@ export function RoleDashboardShell({
                 onAddRecord={(input) => void handleAddRecord(input)}
                 onSaveSettings={handleSaveSettings}
                 onUpdateMfaStatus={onUpdateMfaStatus}
+                onPasswordRotated={onPasswordRotated}
                 onLoadSamplePreview={handleLoadSamplePreview}
                 onExitSamplePreview={() => void handleExitSamplePreview()}
                 onRequestAdminSignIn={onRequestAdminSignIn}
