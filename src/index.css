@@ -1,0 +1,151 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #000000;
+    color: #ffffff;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.astra-btn-gradient {
+  background: linear-gradient(90deg, #00e5ff 0%, #3b82f6 48%, #a855f7 100%);
+  box-shadow:
+    0 0 24px rgba(0, 229, 255, 0.45),
+    0 0 36px rgba(168, 85, 247, 0.4),
+    inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+
+.astra-btn-gradient:hover {
+  box-shadow:
+    0 0 30px rgba(0, 229, 255, 0.6),
+    0 0 44px rgba(168, 85, 247, 0.55),
+    inset 0 1px 1px rgba(255, 255, 255, 0.45);
+}
+
+.astra-ai-text {
+  background: linear-gradient(135deg, #e0f7ff 0%, #67e8f9 38%, #60a5fa 75%, #d8b4fe 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 10px rgba(2, 6, 23, 0.92))
+    drop-shadow(0 0 22px rgba(34, 211, 238, 0.55));
+}
+
+.astra-brighter-text {
+  background: linear-gradient(180deg, #dbe4ff 0%, #eef2ff 55%, #ffffff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.75));
+}
+
+@keyframes astraFadeInUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes astraFadeInRight {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes astraFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.astra-fade-in-up {
+  animation: astraFadeInUp 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.astra-fade-in-right {
+  animation: astraFadeInRight 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.astra-fade-in {
+  animation: astraFadeIn 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes astraRobotBounce {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+@keyframes astraRobotShadow {
+  0%, 100% {
+    transform: scaleX(1) scaleY(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleX(0.84) scaleY(0.88);
+    opacity: 0.44;
+  }
+}
+
+@keyframes astraRobotEyeGlow {
+  0%, 42%, 48%, 100% {
+    transform: scaleY(1);
+    opacity: 0.96;
+  }
+  45% {
+    transform: scaleY(0.18);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.astra-robot-bounce {
+  animation: astraRobotBounce 1.35s ease-in-out infinite;
+}
+
+.astra-robot-shadow {
+  animation: astraRobotShadow 1.35s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.astra-robot-eye {
+  animation: astraRobotEyeGlow 2.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

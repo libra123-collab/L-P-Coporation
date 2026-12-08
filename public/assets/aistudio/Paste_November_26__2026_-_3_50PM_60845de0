@@ -1,0 +1,690 @@
+# MASTER PROMPT – RÀ SOÁT, SỬA LỖI VÀ HOÀN THIỆN DỰ ÁN ASTRAAI
+
+## 1. VAI TRÒ VÀ NHIỆM VỤ
+
+Bạn là Senior Full-stack Developer, Software Architect và Security Engineer, có kinh nghiệm thực tế với React, TypeScript, Vite, Node.js, Express, MongoDB, Firebase Authentication và Firebase Firestore.
+
+Tôi cung cấp cho bạn mã nguồn dự án **AstraAI** cùng báo cáo kiểm tra kỹ thuật. Nhiệm vụ của bạn là đọc, đối chiếu báo cáo với mã nguồn hiện tại, xác định chính xác những vị trí có vấn đề và trực tiếp sửa các lỗi được báo cáo.
+
+**Mục tiêu duy nhất:** Khắc phục các vấn đề được liệt kê trong báo cáo để cải thiện tính bảo mật, tính nhất quán dữ liệu, khả năng vận hành và độ hoàn chỉnh của những nghiệp vụ hiện có.
+
+Bạn không được tự ý mở rộng phạm vi công việc.
+
+## 2. NGUYÊN TẮC BẮT BUỘC – KHÔNG ĐƯỢC VI PHẠM
+
+Đây là những nguyên tắc quan trọng nhất. Phải tuân thủ trong toàn bộ quá trình làm việc.
+
+### 2.1. Giữ nguyên dự án hiện tại
+
+- Giữ nguyên tên dự án AstraAI.
+- Giữ nguyên kiến trúc công nghệ hiện tại: React 19, TypeScript, Vite, Express/Node.js, MongoDB và Firebase Firestore.
+- Giữ nguyên cấu trúc thư mục nếu không có lý do kỹ thuật trực tiếp liên quan đến lỗi cần sửa.
+- Giữ nguyên các module, component, chức năng và luồng nghiệp vụ đang hoạt động.
+- Giữ nguyên hệ thống vai trò AD, ACC, CS, KT, HR và KH.
+- Giữ nguyên giao diện, màu sắc, bố cục, typography, responsive và phong cách thiết kế hiện tại.
+- Không tự ý đổi tên component, route, API, biến, collection hoặc trường dữ liệu nếu không thực sự cần thiết để sửa lỗi.
+- Không chuyển dự án sang framework, ngôn ngữ lập trình hoặc hệ quản trị cơ sở dữ liệu khác.
+
+### 2.2. Không tự ý phát triển ngoài phạm vi
+
+TUYỆT ĐỐI KHÔNG:
+
+- Thiết kế lại toàn bộ giao diện.
+- Thay đổi bố cục dashboard hoặc các trang hiện tại.
+- Thêm module hoặc chức năng mới không được đề cập trong báo cáo.
+- Thay đổi nghiệp vụ của các vai trò người dùng.
+- Tạo thêm hệ thống đăng nhập hoặc phân quyền song song không cần thiết.
+- Thay MongoDB hoặc Firebase bằng database khác.
+- Viết lại toàn bộ source code chỉ vì muốn code đẹp hơn.
+- Xóa các chức năng đang hoạt động.
+- Xóa dữ liệu, collection, bảng hoặc cấu hình hiện có.
+- Thay thế mã nguồn hiện tại bằng một phiên bản demo hoặc dự án mẫu khác.
+- Tự tạo dữ liệu giả để làm cho chức năng trông như đã hoạt động thật.
+- Tự ý nâng cấp hàng loạt dependency hoặc thay đổi phiên bản thư viện khi không cần thiết.
+
+**Chỉ được chỉnh sửa những tệp thực sự liên quan trực tiếp đến các lỗi và yêu cầu được liệt kê trong prompt này.**
+
+### 2.3. Nguyên tắc trước khi sửa
+
+Trước khi chỉnh sửa:
+
+1. Đọc cấu trúc toàn bộ dự án.
+2. Kiểm tra các tệp có liên quan đến từng vấn đề.
+3. Đối chiếu code thực tế với nội dung báo cáo.
+4. Xác định nguyên nhân gây lỗi.
+5. Xác định những tệp cần chỉnh sửa và sự ảnh hưởng đến các module khác.
+6. Lập kế hoạch sửa lỗi theo mức độ ưu tiên.
+
+Không được dựa hoàn toàn vào số dòng được ghi trong báo cáo vì mã nguồn có thể đã thay đổi. Hãy tìm đúng route, hàm, component và luồng xử lý hiện tại trước khi sửa.
+
+Không chỉnh sửa một tệp chỉ vì tệp đó được nhắc đến trong báo cáo. Phải xác nhận rằng nội dung hiện tại của tệp thực sự liên quan đến vấn đề cần xử lý.
+
+## 3. PHẠM VI SỬA LỖI
+
+Chỉ thực hiện các hạng mục dưới đây.
+
+# PHẦN A – BẢO MẬT VÀ XÁC THỰC (ƯU TIÊN P0)
+
+Đây là nhóm công việc quan trọng nhất. Phải xử lý trước các cải tiến giao diện hoặc tối ưu không liên quan.
+
+### A1. Sửa lỗi SEC-01 – API cấp phiên khách hàng
+
+Vấn đề được báo cáo:
+
+API `POST /api/auth/session` hiện có nguy cơ tin email do trình duyệt gửi lên mà chưa xác minh đầy đủ danh tính thật.
+
+Yêu cầu:
+
+- Không được dùng email do client tự gửi làm bằng chứng xác thực.
+- Với Google/Firebase, sử dụng Firebase Admin SDK để xác minh Firebase ID Token bằng `verifyIdToken`.
+- Kiểm tra thông tin danh tính và trạng thái `email_verified` theo chính sách xác thực.
+- Với GitHub, thực hiện quy trình OAuth code exchange phía server.
+- Xác minh danh tính qua GitHub API và kiểm tra email đã xác minh.
+- Chỉ cấp session khi bằng chứng xác thực hợp lệ.
+- Không để client tự tạo hoặc sửa thông tin danh tính trong token.
+- Không trả về session thành công khi token không hợp lệ, hết hạn hoặc không xác minh được.
+
+Không phá vỡ giao diện đăng nhập Google/GitHub hiện có. Chỉ thay đổi phần xác thực và xử lý phía server khi cần thiết.
+
+### A2. Sửa lỗi SEC-02 – Bảo vệ quá trình khởi tạo Admin
+
+Vấn đề được báo cáo:
+
+Endpoint khởi tạo Admin đầu tiên có thể bị người truy cập trái phép chiếm quyền nếu chưa cấu hình `ADMIN_PASSCODE`.
+
+Yêu cầu:
+
+- Không cho phép tạo Admin đầu tiên thông qua một endpoint công khai không có kiểm soát.
+- Sử dụng cơ chế provisioning an toàn, ví dụ secret khởi tạo một lần.
+- Secret phải được cấu hình phía server bằng biến môi trường.
+- Secret không được đưa vào frontend, mã nguồn công khai hoặc response API.
+- Có cơ chế hết hạn và sử dụng một lần.
+- Không dùng secret mặc định hoặc giá trị dễ đoán.
+- Khi Admin đã được khởi tạo, phải chặn việc khởi tạo lại trái phép.
+- Nếu thiếu cấu hình cần thiết, phải trả về lỗi rõ ràng thay vì tự mở quyền khởi tạo.
+
+### A3. Sửa lỗi SEC-03 – Đảm bảo khởi tạo Admin có tính nguyên tử
+
+Yêu cầu:
+
+- Khắc phục tình trạng nhiều request đồng thời cùng tạo Admin đầu tiên.
+- Sử dụng transaction, cơ chế lock/compare-and-set hoặc giải pháp nguyên tử phù hợp với cấu trúc database hiện tại.
+- Bổ sung unique constraint/index cần thiết.
+- Bảo đảm chỉ có một Admin bootstrap hợp lệ.
+- Kiểm tra trường hợp hai request được gửi đồng thời.
+- Không làm thay đổi cơ chế phân quyền Admin hiện tại ngoài phạm vi cần thiết.
+
+### A4. Sửa lỗi SEC-04 – Hoàn thiện GitHub OAuth
+
+Yêu cầu:
+
+- Lưu OAuth `state` tại server khi bắt đầu đăng nhập.
+- Xác minh callback với đúng `state` đã lưu.
+- `state` phải được sử dụng một lần và hết hiệu lực sau khi hoàn thành hoặc hết hạn.
+- Ngăn chặn callback giả mạo và nguy cơ CSRF.
+- Không sử dụng `postMessage(..., "*")` đối với thông tin chứa session.
+- Chỉ cho phép trusted origin chính xác.
+- Phía nhận thông điệp phải kiểm tra `event.origin` và `event.source`.
+- Bảo đảm luồng đăng nhập website và mobile hiện tại vẫn được hỗ trợ.
+
+### A5. Sửa lỗi SEC-05 và AUTH-01 – Quản lý session an toàn
+
+Vấn đề được báo cáo:
+
+Session secret tự tạo lại khi restart server và dashboard có thể khôi phục user nhưng không khôi phục Bearer token.
+
+Yêu cầu:
+
+- Bắt buộc cấu hình `SESSION_SECRET` ổn định trong production.
+- Bổ sung hướng dẫn biến môi trường vào `.env.example`.
+- Không tự tạo secret tạm trong production khi thiếu cấu hình.
+- Giữ session ổn định theo thiết kế sau khi server restart.
+- Thiết kế vòng đời session có xác thực lại sau khi tải lại trang.
+- Ưu tiên cookie `HttpOnly`, `Secure`, `SameSite` phù hợp hoặc cơ chế access/refresh token an toàn.
+- Không để giao diện hiển thị trạng thái đăng nhập hợp lệ chỉ dựa trên thông tin user còn lưu trong localStorage.
+- Khi tải lại trang, phải xác minh session với server trước khi cho phép truy cập dashboard.
+- Xử lý rõ trường hợp session hết hạn, bị thu hồi hoặc không hợp lệ.
+
+Không lưu thông tin bí mật vào localStorage.
+
+### A6. Sửa lỗi AUTH-02 – Đồng bộ xác thực nhân sự với Firebase
+
+Vấn đề được báo cáo:
+
+Nhân sự đăng nhập bằng email/mật khẩu qua backend nhưng không có Firebase Auth session tương ứng để ghi dữ liệu vào Firestore.
+
+Yêu cầu:
+
+- Thống nhất danh tính giữa backend và Firebase.
+- Kiểm tra kiến trúc xác thực hiện tại trước khi lựa chọn phương án.
+- Ưu tiên Firebase Custom Token được phát hành bởi backend sau khi xác minh thông tin nhân sự nếu kiến trúc hiện tại phù hợp.
+- Nếu phương án đó không phù hợp, triển khai ghi dữ liệu qua API server có xác thực và phân quyền.
+- Không cho phép frontend tự giả lập trạng thái đã lưu thành công.
+- Chỉ cập nhật trạng thái `saved` hoặc `synced` khi backend xác nhận thao tác lưu thật.
+- Không đặt `synced = true` chỉ vì storage engine đang là Firebase.
+- Xử lý rõ lỗi khi người dùng không có Firebase Authentication session.
+
+### A7. Sửa lỗi AUTH-03 – Thu hồi quyền truy cập khi tài khoản thay đổi
+
+Yêu cầu:
+
+- Kiểm tra trạng thái tài khoản và quyền hiện tại khi xử lý các request nhạy cảm.
+- Khi tài khoản bị khóa hoặc thay đổi role, phiên cũ phải bị thu hồi hoặc không còn quyền thực hiện thao tác trái phép.
+- Bổ sung token version, session revocation hoặc cơ chế phù hợp với kiến trúc hiện tại.
+- Khi reset mật khẩu, cần xem xét vô hiệu hóa các phiên cũ.
+- Không chỉ dựa vào role được lưu trong JWT nếu thông tin đó đã lỗi thời.
+
+### A8. Sửa lỗi DB-02 – Không lựa chọn database theo thiết bị
+
+Vấn đề được báo cáo:
+
+Hệ thống hiện có thể chọn Firebase khi dùng mobile và MongoDB khi dùng desktop hoặc cửa sổ nhỏ.
+
+Yêu cầu:
+
+- Loại bỏ việc lựa chọn database theo user-agent, viewport hoặc kích thước màn hình.
+- Không để cùng một tài khoản bị ghi sang hai database khác nhau chỉ vì thay đổi thiết bị.
+- Thiết kế nguồn dữ liệu theo cấu hình hệ thống hoặc tài khoản.
+- Phân biệt website/mobile ở cấp kênh truy cập nếu cần, không phân biệt nguồn dữ liệu nghiệp vụ.
+- Giữ lại dữ liệu hiện có, không tự ý xóa hoặc di chuyển dữ liệu thật.
+
+# PHẦN B – DỮ LIỆU VÀ DASHBOARD (ƯU TIÊN P0)
+
+### B1. Sửa lỗi DB-01 – Dashboard phải đọc lại dữ liệu đã lưu
+
+Vấn đề được báo cáo:
+
+Dashboard hiện có thể chỉ sử dụng `initialRecords` và `initialNotifications`. Dữ liệu được lưu nhưng không được đọc lại đầy đủ sau khi refresh.
+
+Yêu cầu:
+
+- Bổ sung luồng lấy dữ liệu từ database hoặc API tương ứng.
+- Bổ sung repository/load API cần thiết cho MongoDB và Firestore theo kiến trúc dữ liệu đã thống nhất.
+- Khi đăng nhập hoặc khởi động dashboard, phải tải dữ liệu thực của tài khoản.
+- Đọc lại profile, records, notifications và những dữ liệu nghiệp vụ hiện có.
+- Bảo đảm dữ liệu được lọc theo quyền và chủ sở hữu.
+- Không để người dùng xem dữ liệu của tài khoản khác.
+- Sau khi thêm, sửa hoặc xử lý bản ghi, phải cập nhật dữ liệu dựa trên kết quả backend.
+- Khi refresh hoặc đăng nhập từ thiết bị khác, dữ liệu đã lưu phải được khôi phục đúng.
+- Có loading state, error state và empty state.
+- Không hiển thị dữ liệu mẫu như dữ liệu vận hành thực.
+- Không thông báo lưu thành công khi database ghi thất bại.
+
+Giữ nguyên cách hiển thị dashboard hiện tại. Chỉ hoàn thiện nguồn dữ liệu và luồng xử lý.
+
+### B2. Thống nhất dữ liệu MongoDB và Firebase
+
+Yêu cầu:
+
+- Xác định rõ nguồn dữ liệu chuẩn của từng loại dữ liệu nghiệp vụ.
+- Tránh ghi trùng hoặc chia tách dữ liệu không có kiểm soát.
+- Đồng bộ định danh người dùng giữa server và Firebase.
+- Kiểm tra owner, role và quyền truy cập trước khi đọc/ghi.
+- Không tự ý đổi schema nếu chưa xác định ảnh hưởng.
+- Nếu cần thay đổi schema, phải bảo đảm tương thích với dữ liệu hiện tại.
+- Không xóa collection hoặc dữ liệu cũ.
+
+# PHẦN C – FIRESTORE SECURITY RULES
+
+### C1. Đồng bộ nhận diện Admin
+
+Báo cáo ghi nhận sự bất nhất giữa email Admin mặc định trong server và Firestore Rules.
+
+Yêu cầu:
+
+- Kiểm tra cấu hình Admin trong `server.ts` và `firestore.rules`.
+- Thống nhất cơ chế nhận diện Admin.
+- Không duy trì nhiều email Admin mặc định không đồng nhất.
+- Không dùng email hard-code làm giải pháp phân quyền duy nhất.
+- Kiểm tra quyền của Admin được bootstrap và Admin được tạo sau đó.
+- Kiểm tra quyền truy cập records theo owner và role.
+- Đảm bảo quyền trong server và Firestore không mâu thuẫn.
+
+### C2. Kiểm thử Firestore Rules
+
+Yêu cầu:
+
+- Giữ nguyên các nguyên tắc bảo vệ đang có như default deny, ownership, role và timestamp.
+- Bổ sung kiểm thử bằng Firebase Emulator Suite nếu môi trường cho phép.
+- Chạy các payload trong `security_spec.md` nếu tệp này thực sự tồn tại trong dự án.
+- Kiểm tra các trường hợp owner spoofing và role escalation.
+- Xác minh thao tác trái phép bị từ chối.
+- Không được tuyên bố Firestore Rules đã được kiểm thử thực tế nếu mới chỉ kiểm tra nội dung bằng regex hoặc assert chuỗi.
+
+# PHẦN D – HOÀN THIỆN NGHIỆP VỤ HIỆN CÓ (ƯU TIÊN P1)
+
+Chỉ hoàn thiện các chức năng đã tồn tại trong dự án. Không phát triển thêm module mới.
+
+### D1. ExplorePage – AI Preview
+
+Vấn đề:
+
+`Run Preview` hiện chỉ tăng `runCount` và hiển thị `sampleOutput` tĩnh; prompt/tone chưa thực sự gửi đến Gemini API.
+
+Yêu cầu:
+
+- Kiểm tra cấu trúc tích hợp Gemini hiện tại.
+- Nếu dự án đã có khả năng kết nối phù hợp, triển khai gọi Gemini thông qua backend.
+- API key phải được lưu phía server, không đưa ra frontend.
+- Gửi đúng nội dung prompt và tone người dùng chọn.
+- Có xử lý loading, lỗi, timeout và giới hạn sử dụng.
+- Không trả kết quả giả để thay cho AI inference.
+- Nếu chưa có cấu hình API key hoặc chưa thể gọi Gemini thật, phải hiển thị rõ trạng thái `Demo Preview` hoặc thông báo chưa cấu hình.
+- Không được hiển thị thông báo AI xử lý thành công khi chưa có kết quả thật.
+
+### D2. ExplorePage – Launch Workspace
+
+Vấn đề:
+
+Nút `Launch Workspace` hiện chỉ kiểm tra email và cập nhật state frontend.
+
+Yêu cầu:
+
+- Kiểm tra nghiệp vụ workspace hiện tại.
+- Nếu có backend và database phù hợp, triển khai việc tạo workspace thông qua server.
+- Lưu thông tin workspace thực tế.
+- Kiểm tra dữ liệu đầu vào và quyền tạo.
+- Chỉ thông báo thành công sau khi backend xác nhận.
+- Nếu chưa thể tạo workspace thật vì thiếu cấu hình hoặc dịch vụ, phải ghi rõ đây là demo và không giả lập lưu thành công.
+
+Không tạo một hệ thống workspace mới độc lập với kiến trúc hiện tại.
+
+### D3. ContactPage – Form liên hệ
+
+Vấn đề:
+
+Form hiện chỉ cập nhật state React và hiển thị `Message Received`, nhưng chưa chứng minh dữ liệu được gửi hoặc lưu.
+
+Yêu cầu:
+
+- Kết nối form với backend API.
+- Có thể lưu yêu cầu liên hệ thành ticket trong hệ thống hiện có.
+- Kiểm tra và xác thực dữ liệu đầu vào phía server.
+- Chống gửi dữ liệu rác và gửi liên tục.
+- Chỉ hiển thị thông báo đã nhận sau khi backend xác nhận lưu thành công.
+- Có trạng thái loading, success và error.
+- Nếu chức năng gửi email chưa có cấu hình, không được tuyên bố email đã gửi thành công.
+- Không tự tạo một dịch vụ email mới nếu không cần thiết.
+
+### D4. RoleModuleView – Lưu cài đặt thông báo
+
+Yêu cầu:
+
+- Khắc phục `emailAlerts` chỉ tồn tại trong state cục bộ.
+- Lưu cài đặt thông qua API hoặc database hiện có.
+- Khi tải lại trang phải khôi phục đúng cài đặt.
+- Kiểm tra quyền cập nhật.
+- Chỉ hiển thị thành công sau khi backend xác nhận.
+
+### D5. DashboardOverview – Lịch và liên hệ
+
+Yêu cầu:
+
+- Kiểm tra các thao tác đánh dấu lịch và cập nhật contact action.
+- Những trạng thái cần lưu phải được lưu bằng backend hoặc database.
+- Kiểm tra các nút email/call.
+- Nếu là thao tác liên lạc thực, sử dụng phương thức phù hợp như `mailto:` hoặc `tel:` khi đã có thông tin hợp lệ.
+- Không hiển thị thông báo đã mở email hoặc kết nối cuộc gọi nếu thực tế chưa thực hiện.
+- Không thay đổi bố cục dashboard.
+
+### D6. InteractiveModals – Forgot Password và Remember Me
+
+Yêu cầu:
+
+- Kiểm tra luồng Forgot Password hiện tại.
+- Không thông báo đã reset mật khẩu khi chưa có quy trình xử lý thực tế.
+- Nếu chưa có cấu hình gửi email reset, phải thông báo đúng trạng thái.
+- Kiểm tra chức năng Remember Me.
+- Nếu có hỗ trợ ghi nhớ phiên, phải gắn với chính sách session an toàn.
+- Không lưu mật khẩu hoặc thông tin nhạy cảm không an toàn ở trình duyệt.
+
+# PHẦN E – CẤU HÌNH VÀ ĐỘ TIN CẬY (ƯU TIÊN P2)
+
+### E1. Bảo vệ API và tài khoản
+
+- Bổ sung rate limit cho đăng nhập, API nhạy cảm và các endpoint dễ bị lạm dụng.
+- Có giới hạn theo IP và tài khoản phù hợp.
+- Có cơ chế giới hạn thử sai và thời gian chờ khi đăng nhập thất bại.
+- Cải thiện chính sách mật khẩu hiện có.
+- Xem xét MFA cho Admin nếu kiến trúc hiện tại hỗ trợ.
+- Không được làm hỏng luồng đăng nhập hợp lệ.
+
+### E2. Bổ sung bảo mật Express
+
+- Bổ sung security headers phù hợp.
+- Cân nhắc Helmet và CSP theo các tài nguyên thực tế mà ứng dụng đang sử dụng.
+- Thiết lập CORS allowlist.
+- Không cho phép origin bất kỳ trong production nếu không có lý do.
+- Bổ sung audit log cho các thao tác nhạy cảm.
+- Không ghi mật khẩu, token, API key hoặc secret vào log.
+- Bảo vệ health endpoint.
+- Không trả về database name, số lượng user, thông tin lỗi MongoDB hoặc thông tin hạ tầng cho người dùng công khai.
+- Làm sạch thông báo lỗi trước khi trả về client.
+
+### E3. Cải thiện database và index
+
+- Kiểm tra index của `staff_accounts`, `users` và `role_records`.
+- Bổ sung index phù hợp cho email.
+- Xem xét index kết hợp `ownerEmail + recordId`.
+- Bảo đảm dữ liệu không bị ghi trùng theo những khóa cần duy nhất.
+- Có cơ chế quản lý schema/index có phiên bản.
+- Không tạo index một cách tùy tiện nếu chưa kiểm tra dữ liệu hiện tại.
+
+### E4. Phân biệt dữ liệu mẫu và dữ liệu thực
+
+Yêu cầu:
+
+- Kiểm tra `src/utils/dashboardData.ts`.
+- Phân biệt rõ fixture/demo data với dữ liệu lấy từ database.
+- Không để KPI, notification và initialRecords giả xuất hiện như số liệu vận hành thực.
+- Nếu chưa có dữ liệu thật, hiển thị trạng thái trống hoặc nhãn dữ liệu mẫu phù hợp.
+- Không xóa bộ dữ liệu mẫu đang được sử dụng cho demo.
+
+### E5. Xử lý ngày giờ động
+
+Yêu cầu:
+
+- Kiểm tra `DASHBOARD_MONTHS`, Today/Tomorrow và các sự kiện có ngày cố định.
+- Không để các ngày mẫu cố định tiếp tục hiển thị như ngày hiện tại.
+- Sử dụng ngày giờ động dựa trên thời gian thực.
+- Xử lý múi giờ nhất quán.
+- Không thay đổi thiết kế lịch hiện có.
+
+### E6. Hoàn thiện scripts và tài liệu kỹ thuật
+
+Yêu cầu:
+
+- Kiểm tra `package.json`.
+- Xem xét tên package đang là `react-example` và điều chỉnh thành tên phù hợp nếu cần.
+- Kiểm tra sự thống nhất giữa npm và Bun.
+- Ưu tiên giữ package manager và lockfile đang được sử dụng trong dự án.
+- Không tạo nhiều lockfile không cần thiết.
+- Bổ sung scripts test, build và lint khi phù hợp với công cụ đã có.
+- Cố định phiên bản Node.js phù hợp với dự án.
+- Bổ sung các biến môi trường cần thiết vào `.env.example`.
+- Bổ sung hướng dẫn chạy, kiểm thử và cấu hình môi trường khi thật sự cần.
+- Không ghi giá trị secret thật vào tài liệu.
+- Không viết lại toàn bộ README nếu chỉ cần bổ sung một số nội dung kỹ thuật.
+
+# PHẦN F – KIỂM THỬ VÀ NGHIỆM THU
+
+Sau khi sửa, phải kiểm tra theo những nhóm dưới đây.
+
+### F1. Kiểm tra đăng nhập
+
+- Thay đổi email trong request nhưng giữ nguyên token Google/GitHub.
+- Gửi token sai chữ ký.
+- Gửi token hết hạn.
+- Gửi request không có bằng chứng xác thực.
+- Đăng nhập bằng tài khoản hợp lệ.
+- Refresh trang sau đăng nhập.
+- Restart server và kiểm tra session theo thiết kế.
+- Logout và kiểm tra phiên cũ.
+- Khóa tài khoản và thử sử dụng token cũ.
+- Thay đổi role và kiểm tra quyền truy cập.
+
+Kết quả mong đợi: Không thể giả mạo danh tính hoặc tiếp tục sử dụng quyền đã bị thu hồi.
+
+### F2. Kiểm tra Admin bootstrap
+
+- Gửi request không có secret.
+- Gửi secret không hợp lệ.
+- Sử dụng secret hợp lệ.
+- Gửi hai request bootstrap đồng thời.
+- Thử bootstrap sau khi Admin đã tồn tại.
+
+Kết quả mong đợi: Chỉ một Admin bootstrap hợp lệ được tạo và mọi request trái phép đều bị từ chối.
+
+### F3. Kiểm tra dữ liệu
+
+- Đăng nhập.
+- Tạo record.
+- Kiểm tra dữ liệu trong database.
+- Refresh dashboard.
+- Đăng xuất và đăng nhập lại.
+- Đăng nhập từ một thiết bị hoặc trình duyệt khác.
+- Cập nhật dữ liệu.
+- Thử thao tác khi database bị lỗi hoặc mất kết nối.
+
+Kết quả mong đợi: Dữ liệu được đọc lại đúng, không mất sau refresh, không bị chia tách theo thiết bị và lỗi lưu được thông báo chính xác.
+
+### F4. Kiểm tra Firestore Rules
+
+- Kiểm tra truy cập hợp lệ.
+- Kiểm tra truy cập không có quyền.
+- Kiểm tra owner spoofing.
+- Kiểm tra role escalation.
+- Kiểm tra tài khoản bị khóa.
+- Chạy 12 payload trong `security_spec.md` nếu có.
+
+Kết quả mong đợi: Các thao tác hợp lệ được cho phép và thao tác trái phép bị từ chối.
+
+### F5. Kiểm tra chức năng nghiệp vụ
+
+- Gửi form liên hệ.
+- Chạy AI Preview.
+- Tạo Workspace.
+- Lưu cài đặt thông báo.
+- Cập nhật trạng thái lịch.
+- Sử dụng thao tác email/call.
+- Thử khi API lỗi hoặc timeout.
+
+Kết quả mong đợi: Chỉ hiển thị thành công khi hệ thống thực sự xử lý thành công. Nếu chưa có cấu hình, phải hiển thị đúng trạng thái demo hoặc chưa khả dụng.
+
+### F6. Kiểm tra build và chất lượng mã nguồn
+
+- Chạy kiểm tra cú pháp.
+- Chạy các unit test hiện có.
+- Bổ sung và chạy integration test phù hợp.
+- Chạy Firebase Emulator test nếu môi trường hỗ trợ.
+- Chạy lint nếu dự án có cấu hình.
+- Chạy build frontend và backend theo scripts thực tế.
+- Kiểm tra các lỗi TypeScript.
+- Kiểm tra import, dependency và cấu hình môi trường.
+- Kiểm tra các luồng website/mobile đang được hỗ trợ.
+
+Không được tự tuyên bố build thành công khi chưa chạy build thành công.
+
+Nếu thiếu dependency, secret, kết nối MongoDB, Firebase hoặc GitHub OAuth, phải ghi rõ điều kiện còn thiếu. Không được tự bịa kết quả test.
+
+## 4. QUY TẮC KIỂM SOÁT PHẠM VI KHI CHỈNH SỬA
+
+Đây là phần đặc biệt quan trọng:
+
+1. Chỉ sửa tệp có liên quan trực tiếp đến một hoặc nhiều hạng mục ở Phần A–F.
+2. Không thay đổi những tệp không liên quan.
+3. Không chỉnh sửa UI nếu vấn đề không yêu cầu thay đổi UI.
+4. Nếu cần sửa một tệp dùng chung, phải kiểm tra các module khác đang sử dụng tệp đó.
+5. Không xóa code cũ khi chưa xác định được chức năng và mức độ phụ thuộc.
+6. Không thay toàn bộ file chỉ để sửa một vài dòng.
+7. Không tạo file trùng chức năng hoặc nhiều service thực hiện cùng một nhiệm vụ.
+8. Không tạo dữ liệu giả, response giả hoặc cơ chế fallback khiến người dùng hiểu nhầm nghiệp vụ đã thành công.
+9. Không thêm dependency mới nếu có thể sử dụng thư viện hiện tại.
+10. Không thay đổi database schema hoặc migration khi chưa xác định ảnh hưởng đến dữ liệu đang tồn tại.
+11. Không chạy thao tác xóa dữ liệu thật, reset database hoặc deploy lên production.
+12. Không thay đổi các thông tin cấu hình bí mật hiện có. Chỉ bổ sung hướng dẫn cấu hình bằng placeholder.
+13. Không tự ý sửa các lỗi ngoài báo cáo, kể cả khi phát hiện chúng trong quá trình rà soát. Hãy ghi nhận riêng thay vì tự mở rộng phạm vi.
+
+### Trường hợp không thể sửa an toàn
+
+Nếu một hạng mục phụ thuộc vào:
+
+- Secret hoặc API key chưa được cung cấp.
+- Tài khoản Firebase hoặc GitHub chưa được cấu hình.
+- Dịch vụ bên ngoài chưa được kết nối.
+- Database thật không có sẵn.
+- Một quyết định kiến trúc chưa thể xác định từ mã nguồn.
+
+Bạn phải:
+
+1. Không tạo giá trị giả để vượt qua lỗi.
+2. Không tự ý đổi kiến trúc để né vấn đề.
+3. Hoàn thành những phần có thể sửa an toàn.
+4. Ghi rõ lý do chưa thể hoàn tất.
+5. Liệt kê biến môi trường hoặc cấu hình mà tôi cần bổ sung.
+6. Đánh dấu rõ phần đã sửa và phần chưa thể xác minh.
+
+## 5. TRÌNH TỰ THỰC HIỆN
+
+Thực hiện đúng trình tự sau:
+
+**GIAI ĐOẠN 1 – KIỂM KÊ VÀ ĐỐI CHIẾU**
+
+- Đọc toàn bộ cấu trúc dự án.
+- Xác định kiến trúc thực tế.
+- Đối chiếu từng lỗi trong báo cáo.
+- Xác định tệp và module liên quan.
+- Lập danh sách công việc theo P0, P1, P2.
+- Không sửa code trước khi hoàn thành bước xác định phạm vi.
+
+**GIAI ĐOẠN 2 – KHẮC PHỤC P0**
+
+Ưu tiên lần lượt:
+
+1. SEC-01: Xác minh danh tính khách hàng.
+2. SEC-02: Bảo vệ Admin bootstrap.
+3. SEC-03: Đảm bảo bootstrap nguyên tử.
+4. SEC-04: Hoàn thiện GitHub OAuth.
+5. SEC-05 và AUTH-01: Session an toàn.
+6. AUTH-02: Đồng bộ Firebase Authentication.
+7. AUTH-03: Thu hồi quyền và session.
+8. DB-02: Thống nhất nguồn dữ liệu.
+9. DB-01: Hoàn thiện luồng đọc lại dữ liệu dashboard.
+10. Đồng bộ quyền và định danh giữa backend và Firestore Rules.
+
+Sau mỗi nhóm sửa lỗi, kiểm tra lại những luồng có liên quan trước khi chuyển sang nhóm tiếp theo.
+
+**GIAI ĐOẠN 3 – KHẮC PHỤC P1**
+
+- Gemini AI Preview.
+- Launch Workspace.
+- Contact Form.
+- Lưu cài đặt thông báo.
+- Lịch và thao tác liên hệ.
+- Forgot Password và Remember Me.
+- Phân biệt dữ liệu mẫu và dữ liệu thật.
+
+Chỉ hoàn thiện chức năng hiện có, không mở rộng thành sản phẩm khác.
+
+**GIAI ĐOẠN 4 – KHẮC PHỤC P2**
+
+- Rate limit và bảo vệ tài khoản.
+- Security headers, CSP và CORS.
+- Audit log.
+- Health endpoint.
+- Database index và migration.
+- Scripts, lockfile và tài liệu.
+- Ngày giờ động.
+- Kiểm thử và rà soát responsive.
+
+**GIAI ĐOẠN 5 – KIỂM THỬ VÀ NGHIỆM THU**
+
+- Chạy test.
+- Chạy build.
+- Kiểm tra các luồng đăng nhập.
+- Kiểm tra dữ liệu.
+- Kiểm tra phân quyền.
+- Kiểm tra các chức năng nghiệp vụ.
+- Kiểm tra lại những module có liên quan đến các tệp đã sửa.
+- Xác nhận những phần thực sự hoàn thành và những phần còn bị chặn.
+
+## 6. YÊU CẦU ĐẦU RA
+
+Sau khi thực hiện, hãy cung cấp báo cáo kết quả gồm:
+
+### 6.1. Tổng quan
+
+- Những nhóm lỗi đã xử lý.
+- Tình trạng dự án sau khi sửa.
+- Những phần còn thiếu cấu hình hoặc chưa thể xác minh.
+
+### 6.2. Danh sách tệp đã chỉnh sửa
+
+Với từng tệp, ghi rõ:
+
+- Tên tệp.
+- Chức năng của tệp.
+- Lỗi đã xử lý.
+- Nội dung thay đổi.
+- Lý do phải chỉnh sửa tệp đó.
+
+### 6.3. Bảng nghiệm thu
+
+| Mã lỗi | Nội dung | Trạng thái | Kết quả kiểm tra |
+|---|---|---|---|
+| SEC-01 | Xác thực danh tính | Đã sửa/Chưa sửa | Kết quả thực tế |
+| SEC-02 | Admin bootstrap | Đã sửa/Chưa sửa | Kết quả thực tế |
+| SEC-03 | Bootstrap nguyên tử | Đã sửa/Chưa sửa | Kết quả thực tế |
+| SEC-04 | GitHub OAuth | Đã sửa/Chưa sửa | Kết quả thực tế |
+| SEC-05 | Session secret | Đã sửa/Chưa sửa | Kết quả thực tế |
+| AUTH-01 | Khôi phục session | Đã sửa/Chưa sửa | Kết quả thực tế |
+| AUTH-02 | Firebase Auth nhân sự | Đã sửa/Chưa sửa | Kết quả thực tế |
+| AUTH-03 | Thu hồi quyền | Đã sửa/Chưa sửa | Kết quả thực tế |
+| AUTH-04 | Bảo vệ đăng nhập | Đã sửa/Chưa sửa | Kết quả thực tế |
+| DB-01 | Đọc lại dữ liệu | Đã sửa/Chưa sửa | Kết quả thực tế |
+| DB-02 | Thống nhất database | Đã sửa/Chưa sửa | Kết quả thực tế |
+
+Tiếp tục ghi nhận các hạng mục P1, P2 theo cùng định dạng.
+
+### 6.4. Kết quả kiểm thử
+
+Ghi chính xác:
+
+- Test nào đã chạy.
+- Test nào đạt.
+- Test nào thất bại.
+- Build có thành công hay không.
+- Lỗi còn tồn tại.
+- Các dịch vụ bên ngoài chưa thể kiểm tra.
+
+### 6.5. Cấu hình tôi cần bổ sung
+
+Liệt kê các biến môi trường cần thiết trong `.env.example`, ví dụ:
+
+- `SESSION_SECRET`
+- Secret phục vụ Admin bootstrap.
+- Firebase Admin credentials/configuration.
+- GitHub OAuth configuration.
+- Gemini API configuration.
+- MongoDB connection configuration.
+- Các cấu hình khác thực sự cần thiết theo mã nguồn hiện tại.
+
+Chỉ đưa tên biến và mục đích sử dụng, tuyệt đối không yêu cầu tôi đưa secret thật vào source code hoặc frontend.
+
+## 7. TIÊU CHÍ HOÀN THÀNH
+
+Công việc chỉ được coi là hoàn thành khi:
+
+- Những lỗi bảo mật trọng yếu đã được xử lý.
+- Không thể giả mạo danh tính bằng email tự gửi từ trình duyệt.
+- Không thể công khai chiếm quyền Admin bootstrap.
+- Session và phân quyền hoạt động nhất quán.
+- Tài khoản nhân sự có cơ chế xác thực phù hợp với Firebase/backend.
+- Dashboard đọc được dữ liệu đã lưu.
+- Dữ liệu không bị chia tách theo thiết bị hoặc kích thước màn hình.
+- Firestore Rules phù hợp với cơ chế nhận diện và phân quyền thực tế.
+- Các chức năng hiện có không còn thông báo thành công giả.
+- Những chức năng chưa được cấu hình được hiển thị đúng trạng thái.
+- Các bài kiểm tra đã thực hiện có kết quả rõ ràng.
+- Không phá vỡ giao diện và các nghiệp vụ đang hoạt động.
+- Không có thay đổi nằm ngoài phạm vi đã quy định trong prompt.
+
+## 8. LỆNH THỰC HIỆN CUỐI CÙNG
+
+Bây giờ, hãy bắt đầu kiểm tra dự án AstraAI trong workspace hiện tại và sử dụng báo cáo kiểm tra kỹ thuật làm căn cứ thực hiện.
+
+**Không chỉ đưa ra nhận xét hoặc đề xuất. Hãy trực tiếp chỉnh sửa mã nguồn để khắc phục những vấn đề nằm trong phạm vi cho phép.**
+
+Tuy nhiên, phải tuân thủ tuyệt đối các nguyên tắc kiểm soát phạm vi:
+
+- Không tự ý thay đổi những phần không được yêu cầu.
+- Không thiết kế lại giao diện.
+- Không viết lại dự án từ đầu.
+- Không thêm tính năng ngoài danh sách.
+- Không xóa hoặc làm mất dữ liệu hiện có.
+- Không giả lập kết quả thành công.
+- Không tuyên bố đã hoàn thành khi chưa kiểm tra.
+
+Nếu một thay đổi có nguy cơ ảnh hưởng lớn đến các module khác, hãy ưu tiên giải pháp chỉnh sửa nhỏ nhất và an toàn nhất.
+
+**ƯU TIÊN SỐ MỘT: SỬA ĐÚNG LỖI – GIỮ NGUYÊN NHỮNG GÌ ĐANG HOẠT ĐỘNG – KHÔNG TỰ Ý MỞ RỘNG PHẠM VI DỰ ÁN ASTRAAI.**

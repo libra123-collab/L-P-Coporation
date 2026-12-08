@@ -1,0 +1,540 @@
+PROMPT TRIỂN KHAI ASTRAAI — BẢN ĐẶC TẢ TỰ ĐẦY ĐỦ
+
+Bạn là kỹ sư trưởng full-stack, chuyên gia phân tích nghiệp vụ và kiểm thử. Nhiệm vụ của bạn là trực tiếp sửa và hoàn thiện dự án AstraAI đang mở thành hệ thống hỗ trợ thiết kế, quản lý và bảo mật đồ án/dự án, phối hợp xuyên suốt sáu vai trò.
+
+TOÀN BỘ YÊU CẦU CẦN THIẾT ĐƯỢC VIẾT NGAY TRONG PROMPT NÀY.
+Không yêu cầu tôi cung cấp file Word, đọc D1/D2, mở báo cáo bên ngoài hay bổ sung tài liệu nghiệp vụ đã được diễn giải dưới đây. Bạn cần truy cập mã nguồn dự án để thực hiện. Nếu chưa có source trong phiên làm việc, nói chính xác cần nhập mã nguồn/repository; không bịa tệp hoặc tạo ứng dụng mới rồi nói đã sửa dự án cũ.
+
+Đây là yêu cầu triển khai mã nguồn và kiểm thử, không chỉ lập kế hoạch hoặc tạo giao diện minh họa. Sau phần kiểm kê ngắn, bắt đầu sửa giai đoạn 1 ngay. Tiến hành những phần đủ căn cứ; chỉ hỏi khi có quyết định thực sự chặn công việc liên quan.
+
+A. SẢN PHẨM, PHẠM VI VÀ KIẾN TRÚC
+
+1. Giữ thương hiệu AstraAI, phong cách hình ảnh hiện tại và thành phần dùng chung phù hợp. LIBRA STUDIO là tên bộ yêu cầu nghiệp vụ đã được chuyển thành nội dung của prompt này, không phải yêu cầu đổi thương hiệu.
+2. Ba nhóm dịch vụ hiện có căn cứ:
+   - Hỗ trợ thiết kế: tư vấn/phân tích/thiết kế sản phẩm, đồ án hoặc dự án trong phạm vi được thỏa thuận.
+   - Hỗ trợ quản lý: quản lý yêu cầu, kế hoạch, nhân sự, tiến độ, mốc, thay đổi và nghiệm thu.
+   - Bảo mật tài liệu: lưu trữ riêng tư, quản lý phiên bản, cấp quyền, theo dõi truy cập và bàn giao có kiểm soát.
+   Danh mục chi tiết phải cấu hình được. Không tự bịa nghiệp vụ thứ tư.
+3. Tuyển dụng là phân hệ nội bộ song song, không phải một bước bắt buộc của đơn khách.
+4. Định vị dịch vụ là tư vấn/hỗ trợ theo hợp đồng; có nơi cấu hình điều khoản về phạm vi, quyền tác giả, quyền sở hữu sản phẩm, dữ liệu cá nhân và tính trung thực học thuật. Không tự đưa ra cam kết pháp lý hoặc phạm vi làm hộ khi chưa có quyết định.
+5. MERN là lõi: React, Node.js/Express, MongoDB; giữ TypeScript và công nghệ phù hợp đang có. Firebase bổ trợ xác thực/MFA, Storage hoặc object storage riêng tư và FCM.
+6. MongoDB là nguồn sự thật nghiệp vụ duy nhất. Flutter/Dart/Android gọi cùng API với web. Không tách dữ liệu hoạt động theo thiết bị, không tạo kho Firestore thứ hai cho order/project/payment.
+7. Chín phân hệ: Identity & Access; Service Catalog; CRM & Support; Order Management; Project Management; Finance & Accounting; Recruitment & HR; Document Security; Notifications & Reports.
+8. Ưu tiên hoàn thành một hồ sơ đi xuyên suốt trước khi mở rộng tiện ích AI hoặc trang trí dashboard.
+
+B. SÁU VAI TRÒ VÀ RANH GIỚI QUYỀN
+
+Mã role cố định: AD, ACC, CS, KT, HR, KH. Sáu role không có nghĩa chỉ có sáu người dùng.
+
+KH — Khách hàng:
+Tạo yêu cầu của mình; bổ sung thông tin; đọc/chấp thuận/từ chối báo giá của mình; thanh toán; xem tiến độ được công bố; yêu cầu thay đổi; nghiệm thu hoặc trả mốc; dùng tài liệu được cấp quyền; gửi ticket. Không xem hồ sơ khách khác, tự sửa báo giá đã chấp thuận hoặc tự xác minh tiền.
+
+CS — Chăm sóc khách hàng:
+Nhận/chuyển yêu cầu trong phạm vi được phép; xác minh đầu vào; yêu cầu bổ sung; chuyển KT đánh giá; lập/gửi báo giá; đề nghị ngoại lệ; CRM/ticket/SLA; theo dõi tiến độ và đóng hồ sơ khi đủ điều kiện. Không tự xác minh tiền, sửa assessment đã chốt hoặc ký nghiệm thu thay KH. Với tệp kỹ thuật nhạy cảm, mặc định chỉ xem metadata cần thiết.
+
+KT — Kỹ thuật:
+Đánh giá yêu cầu được giao; lập kế hoạch và thực hiện dự án là thành viên; task/Kanban, milestone, QA, bản giao, change/rework; cấp hoặc đề nghị quyền tài liệu trong phạm vi được ủy quyền. Không đọc/sửa hồ sơ hoặc dự án ngoài phân công, không ghi đè phiên bản cũ.
+
+ACC — Kế toán:
+Đối soát tiền thực nhận; payment/ledger; công nợ, chứng từ, refund và tất toán. Không xác minh chỉ bằng ảnh biên lai; không tự nghiệm thu sản phẩm; không đọc/tải tệp kỹ thuật theo mặc định. Quyền chứng từ tài chính phải tách khỏi tệp kỹ thuật.
+
+HR — Tuyển dụng/nhân sự:
+Nhu cầu tuyển, tin tuyển, ứng viên, lịch phỏng vấn, đánh giá, offer và đề nghị onboarding. Không đọc request/order/project/tài liệu khách; không tự cấp quyền dự án. Hồ sơ ứng viên có phạm vi truy cập riêng.
+Baseline của prompt này là HR không truy cập hồ sơ khách; không áp dụng bất kỳ quyền xem rộng HR nào còn sót trong cấu hình cũ.
+
+AD — Quản trị viên:
+Điều phối, phân công, duyệt ngoại lệ, quản trị nhân viên/role/MFA, policy, audit và báo cáo. Không tùy ý ghi đè ledger/audit, tự nhận tiền đã xác minh hoặc thay KH nghiệm thu. Quyền xem/tải tệp nhạy cảm vẫn phải có scope/grant phù hợp.
+
+Phân quyền tại backend theo role + action + quan hệ tài nguyên:
+- Owner: KH sở hữu hồ sơ.
+- Assignee: nhân viên được giao yêu cầu/assessment/ticket.
+- Project member active: người thuộc dự án.
+- Grant: người được cấp đúng quyền trên đúng phiên bản tài liệu.
+- Approval scope: phạm vi người duyệt được cấu hình.
+
+Có thể bổ sung departmentId, managerId, position, approvalScope, workload để phân cấp; không tự tạo thêm role toàn cục hoặc hard-code số phòng ban/trưởng phòng. Không seed nhân sự thật khi chưa có cơ cấu.
+
+C. QUY TRÌNH ĐẦU CUỐI VÀ 18 USE CASE
+
+UC-01 — KH tạo/gửi yêu cầu:
+Chọn dịch vụ; khai mục tiêu, mô tả/phạm vi, deadline, thông tin bắt buộc theo dịch vụ; thêm tệp; lưu nháp. Server kiểm dữ liệu, ownership và an toàn tệp. Hợp lệ thì DRAFT → SUBMITTED, cấp requestCode, audit, đưa vào queue CS.
+Thiếu trường giữ DRAFT; tệp nguy hiểm bị chặn. Tệp chưa scan xong phải hiển thị đang chờ, không tự coi an toàn.
+
+UC-02 — CS xác minh:
+CS đủ quyền nhận hồ sơ từ queue, tránh hai người nhận cùng lúc. Kiểm dịch vụ, đầu vào và hạn.
+Đủ thông tin: SUBMITTED → UNDER_REVIEW → ASSESSMENT_PENDING.
+Thiếu: NEEDS_INFO với câu hỏi/lý do và thời hạn; KH bổ sung rồi quay lại xác minh.
+Từ chối phải lưu lý do; chuyển/giao hồ sơ có lịch sử.
+
+UC-03 — KT đánh giá:
+KT được phân công assessment trước khi project tồn tại; ghi tính khả thi, scope, effort, thời gian, rủi ro và mốc dự kiến, có version.
+Đạt: request ASSESSED. Không khả thi: ghi kết luận NOT_FEASIBLE của assessment để CS tư vấn hoặc từ chối đúng quy trình.
+Không yêu cầu project_members cho bước chưa có project; kiểm assignment đánh giá và quyền tệp đầu vào phù hợp.
+
+UC-04 — CS lập/gửi báo giá:
+Dựa trên assessment hợp lệ, lập quote có version, line items, amount, currency, scope, deadline/mốc, điều khoản thanh toán, hiệu lực và yêu cầu duyệt.
+Nếu vượt policy phải chờ UC-06; đủ phê duyệt mới gửi. Chặn gửi quote thiếu thông tin bắt buộc.
+
+UC-05 — KH chấp thuận:
+Chỉ KH owner hoặc người được ủy quyền hợp lệ chấp thuận bản SENT còn hiệu lực.
+Server khóa snapshot giá/phạm vi/điều khoản/version, ghi thời điểm/người chấp thuận và tạo order đúng một lần.
+Từ chối: REJECTED; hết hạn: EXPIRED. Double-click/retry không tạo nhiều order.
+Không sửa trực tiếp snapshot; tái thương lượng tạo version đúng quy trình.
+
+UC-06 — AD duyệt ngoại lệ:
+Giảm giá, điều khoản rủi ro, refund hoặc thay đổi vượt ngưỡng có hồ sơ duyệt, lý do, requester, approver, scope và lịch sử.
+Người đề nghị không tự duyệt khi xung đột lợi ích. Không dùng ngoại lệ để bỏ qua audit/xác thực.
+
+UC-07 — Thanh toán/đối soát:
+KH tạo payment intent cho order của mình. Server xác minh dữ liệu từ provider hoặc ACC đối soát tiền thực nhận theo quy trình tin cậy.
+Chỉ sau đó payment VERIFIED, ghi ledger idempotent; đối chiếu amount/currency/order/provider reference.
+Ảnh biên lai chỉ là bằng chứng cần kiểm tra. Sai/thiếu tiền hoặc chưa xác minh thì chưa mở funding gate.
+Refund có giới hạn số tiền còn được hoàn và phê duyệt theo policy.
+
+UC-08 — AD phân công:
+Điều kiện: quote ACCEPTED, order hợp lệ, funding gate đạt theo điều khoản đã chấp thuận và nhân sự khả dụng.
+Tạo project, lead, members, scopeVersion và mốc; không tạo trùng do retry.
+Thiếu quote/funding bị chặn kể cả người gọi là AD. Đổi lead/member có audit và cập nhật quyền.
+
+UC-09 — KT thực hiện:
+Project ASSIGNED → PLANNED → IN_PROGRESS; task theo mốc; Kanban TODO/IN_PROGRESS/BLOCKED/DONE; QA/checklist; upload bản giao có version, checksum và scan.
+Submit chỉ khi đủ precondition và KT thuộc project; project ON_HOLD không được tiếp tục thao tác bị policy chặn.
+Task DONE không có nghĩa milestone APPROVED. Trễ hạn tạo cảnh báo, không tự nghiệm thu.
+Mốc M1–M4 chỉ là mẫu cấu hình, không bắt mọi dịch vụ phải có đúng bốn mốc.
+
+UC-10 — Quản lý thay đổi:
+KH/CS/KT trong scope đề nghị thay đổi, KT đánh giá tác động phạm vi/chi phí/deadline; KH và AD duyệt khi policy yêu cầu.
+Chỉ APPLIED khi đủ phê duyệt; tạo scopeVersion/quoteVersion mới và liên kết version cũ.
+Từ chối giữ nguyên điều khoản đang hiệu lực; không ghi đè snapshot đã ACCEPTED.
+
+UC-11 — Phản hồi/nghiệm thu:
+KT submit đúng deliverable version của milestone. KH owner/ủy quyền hợp lệ xem bản được cấp quyền rồi APPROVED hoặc REWORK_REQUIRED, có comment/lý do.
+Acceptance record gắn milestone, version/checksum, người quyết định, thời gian.
+Từ chối tạo vòng REWORK và bản giao mới; giữ lịch sử mọi vòng. Không tự nghiệm thu do quá hạn hoặc do đã thu tiền.
+
+UC-12 — Bàn giao/đóng:
+Nghiệm thu và tài chính là hai cổng độc lập.
+Sau các mốc bắt buộc APPROVED và project ACCEPTED, ACC xác nhận settlement theo điều khoản; KT chuẩn bị bản cuối/biên bản/checksum/quyền tệp; CS đóng khi mọi điều kiện đủ.
+Chưa tất toán thì chờ nếu hợp đồng yêu cầu, không tự release tài sản cuối.
+Bản review tạm thời phục vụ nghiệm thu có thể được grant riêng trước bàn giao cuối theo policy; không khóa toàn bộ review khiến KH không thể nghiệm thu.
+Payment VERIFIED không tự làm project ACCEPTED/HANDED_OVER/CLOSED.
+
+UC-13 — Cấp/thu hồi quyền:
+KT có thẩm quyền trong scope hoặc AD tạo grant theo người, tài nguyên/version, action và expiry; không cấp vượt quyền của mình.
+Revoke và mọi thay đổi có audit; grant không thay thế ownership/membership/policy.
+
+UC-14 — Tải có kiểm soát:
+API kiểm phiên, scope, grant, hạn, revoke và scanStatus=SAFE trước khi phát URL tải ngắn hạn hoặc stream qua gateway.
+Từ chối quyền trả 403 và audit; không phát URL. Không để bucket/public path bỏ qua backend.
+
+UC-15 — Quản trị danh tính/audit:
+AD cấp/khóa tài khoản, đổi quyền, quản lý MFA, thu hồi phiên và tra audit đúng scope. Bảo vệ Admin active cuối.
+Nhân viên nghỉ việc/mất quyền không tiếp tục truy cập bằng phiên cũ.
+
+UC-16 — Tin tuyển:
+HR tạo nhu cầu tuyển, gửi AD duyệt theo policy rồi đăng/tạm dừng/đóng tin có trạng thái.
+Thiếu nhân lực dự án có thể tạo nhu cầu tuyển nhưng HR không được nhận nội dung đồ án.
+
+UC-17 — Ứng viên:
+Tiếp nhận, sàng lọc, lịch phỏng vấn, kiểm xung đột, người phỏng vấn, nhận xét và pipeline.
+Ứng viên không mặc nhiên là user nhân viên; dữ liệu cá nhân có quyền/retention riêng.
+
+UC-18 — Tiếp nhận:
+HR đề nghị offer/onboarding → AD duyệt → quy trình cấp tài khoản/role/MFA riêng.
+Từ chối có lý do; approve/retry không tạo trùng tài khoản.
+Onboarding không tự tạo membership dự án; AD phải phân công khi có công việc.
+
+D. MÁY TRẠNG THÁI VÀ CÁC CỔNG QUYẾT ĐỊNH
+
+Triển khai riêng từng entity, có bảng transition và service kiểm tra backend:
+
+service_request:
+DRAFT → SUBMITTED → UNDER_REVIEW → ASSESSMENT_PENDING → ASSESSED.
+Nhánh: NEEDS_INFO, REJECTED, CANCELLED; có đường bổ sung/quay lại xác minh được đặc tả.
+
+quote:
+DRAFT → SENT → ACCEPTED.
+Nhánh: REJECTED, EXPIRED, SUPERSEDED.
+Approval ngoại lệ là hồ sơ/điều kiện riêng, không đánh đồng quote SENT với đã được duyệt ngoại lệ.
+
+order:
+AWAITING_PAYMENT → FUNDED → ACTIVE → AWAITING_SETTLEMENT → FULFILLED → CLOSED.
+Nhánh: CANCELLED, DISPUTED.
+FUNDED nghĩa đạt điều kiện khởi động theo hợp đồng, không nhất thiết đã thanh toán toàn bộ.
+
+payment:
+PENDING → PROCESSING → VERIFIED.
+Nhánh: FAILED, REFUND_PENDING, REFUNDED.
+Theo dõi amount đã hoàn riêng; hoàn một phần không được coi như đã hoàn toàn bộ. Không cho webhook đến muộn làm lùi trạng thái sai.
+
+project:
+ASSIGNED → PLANNED → IN_PROGRESS → REVIEW → ACCEPTED → HANDED_OVER → CLOSED.
+Nhánh: REWORK, ON_HOLD, CANCELLED.
+
+milestone:
+NOT_STARTED → IN_PROGRESS → SUBMITTED → APPROVED.
+Nhánh: REWORK_REQUIRED, BLOCKED; sửa xong được submit version mới.
+
+change_request:
+DRAFT → EVALUATING → PROPOSED → APPROVED → APPLIED.
+Nhánh: REJECTED, CANCELLED.
+
+application:
+RECEIVED → SCREENING → INTERVIEW → OFFERED → HIRED.
+Nhánh: REJECTED, WITHDRAWN; offer/onboarding cần phê duyệt tương ứng.
+
+Assessment, task, QA, acceptance, ticket, job và grant có trạng thái riêng phù hợp; đặc tả trước khi nối UI. Không lấy pending/in_progress/completed/alert chung làm trạng thái nghiệp vụ cho mọi thứ.
+
+Mỗi transition phải ghi rõ actor, state trước, hành động, precondition, state sau, version, audit và event. Kiểm tra state/version và cập nhật phải tránh race condition.
+Project creation thiếu quote/funding: 409.
+Submit không đúng membership: 403; project bị hold/state sai: 409.
+Acceptance không đúng KH: 403; thiếu bản submit: 422/409 theo hợp đồng.
+Final handover chưa đủ acceptance/settlement: 409.
+File thiếu scope/grant/SAFE: từ chối, không phát link.
+Refund vượt tiền hoặc thiếu điều kiện: 409/422; không ghi bút toán.
+
+E. MÀN HÌNH, DASHBOARD VÀ DỮ LIỆU THẬT
+
+Đây là danh mục chức năng, không bắt buộc mỗi mã là một trang riêng. Có thể dùng tab/drawer/component chung khi hành vi vẫn đúng nghiệp vụ. Không lấy cùng bảng RoleRecord chung để giả lập mọi module.
+
+Chung:
+CM-01: Đăng nhập/MFA, khôi phục và quản lý phiên.
+CM-02: Thông báo theo người nhận, liên kết đúng hồ sơ, đánh dấu đã đọc.
+
+KH:
+KH-01 Tổng quan; KH-02 Danh mục dịch vụ; KH-03 Tạo yêu cầu;
+KH-04 Yêu cầu/báo giá; KH-05 Thanh toán;
+KH-06 Dự án/tiến độ/change; KH-07 Nghiệm thu/tài liệu;
+KH-08 Hỗ trợ/lịch sử.
+KPI: yêu cầu của tôi, quote chờ duyệt, tiền chờ xác minh, dự án đang làm, mốc chờ nghiệm thu, ticket mở.
+Bảng: request/order, quote version, timeline milestone, payment detail và thư viện được grant.
+
+CS:
+CS-01 Queue yêu cầu; CS-02 CRM; CS-03 Báo giá;
+CS-04 Tiến độ/SLA; CS-05 Ticket/đóng hồ sơ.
+KPI: mới, NEEDS_INFO, chờ assessment, quote chờ phản hồi, ticket mở, SLA có nguy cơ.
+Có lọc nguồn/dịch vụ/deadline/assignee, nhận/chuyển nguyên tử, hội thoại và timeline liên hồ sơ.
+
+KT:
+KT-01 Công việc được giao; KT-02 Assessment;
+KT-03 Kanban/milestone; KT-04 Phiên bản/QA;
+KT-05 Change/rework; KT-06 Quyền tệp.
+KPI: assessment chờ, project active của tôi, task hôm nay, mốc chờ QA, rework mở, deadline có nguy cơ.
+Dashboard phải tập trung thực hiện đồ án/dự án; incident/deployment/API monitor không thay thế các chức năng này.
+
+ACC:
+AC-01 Sổ thanh toán; AC-02 Giao dịch/đối soát;
+AC-03 Hoàn tiền; AC-04 Công nợ/báo cáo.
+KPI: tiền đã VERIFIED, payment PENDING, cần đối soát, công nợ đến hạn, refund chờ và sai lệch.
+Bảng có order, amount/currency, providerTxnId/reference, thời gian, trạng thái, số dư, chứng từ và lịch sử.
+Không tự gọi tiền thu VERIFIED là doanh thu kế toán đã được ghi nhận nếu chưa định nghĩa cách tính.
+
+HR:
+HR-01 Nhu cầu; HR-02 Tin tuyển; HR-03 Ứng viên;
+HR-04 Phỏng vấn/đánh giá; HR-05 Offer/onboarding.
+KPI: nhu cầu chờ duyệt, tin đang tuyển, ứng viên mới, đang phỏng vấn, offer chờ, onboarding chưa xong.
+Có pipeline, lịch xung đột, hồ sơ/nhận xét và audit; không hiện đơn/tài liệu khách.
+
+AD:
+AD-01 Tổng quan; AD-02 Users/roles/MFA;
+AD-03 Phân công/workload; AD-04 Duyệt ngoại lệ;
+AD-05 Policy/catalog; AD-06 Audit/báo cáo.
+KPI: request mới, order chờ funding, project active/quá hạn, approval chờ, cảnh báo bảo mật.
+Bảng dự án có mã/khách/lead/hạn/rủi ro; queue duyệt có quote/refund/change/tuyển dụng.
+
+Mọi màn hình:
+- Loading, empty, error, denied, submitting và conflict 409 rõ ràng.
+- Phân trang, lọc/tìm kiếm/sắp xếp tại backend khi cần; không giới hạn cứng 50/100 bản ghi rồi coi là toàn bộ.
+- Tab rỗng đúng nghĩa; tạo mới dựa trên activeTab đã validate, không fallback sang module khác.
+- Nút gọi đúng command/API, xử lý lỗi thật; không thông báo lưu thành công khi chỉ đổi state local.
+- KPI có nguồn, phạm vi và kỳ tính rõ. Số liệu chưa có phải ẩn hoặc gắn demo ở đúng khối.
+- Lịch và notification dựa trên sự kiện thật; push chỉ nhắc client gọi API lấy trạng thái mới.
+- Giữ giao diện hiện có nếu phù hợp; web responsive, form có label/validation và trạng thái tương tác dễ hiểu.
+
+Landing page:
+Nội dung/CTA/form hướng vào dịch vụ thiết kế, quản lý, bảo mật; không tiếp tục định vị sai thành công cụ AI sáng tạo/thuê bao nếu không phải dịch vụ thực.
+Bỏ hoặc sửa số 50K+, zero-training, zero-retention, E2EE, AES-256/TLS 1.3, export/purge và lịch sử công ty nếu chưa có bằng chứng/triển khai. Không bịa số liệu mới hoặc hứa bảo mật tuyệt đối.
+
+F. DỮ LIỆU, RÀNG BUỘC VÀ MIGRATION
+
+MongoDB quản lý các entity tương đương sau; tên collection có thể theo convention repo:
+
+Identity:
+users: id, identity links/firebaseUid, role, status, MFA metadata, tokenVersion, departmentId, managerId, position, approvalScope.
+staff provisioning/identity links, policies versioned, session/revocation và audit cần thiết.
+Định danh user ổn định; email không phải khóa liên kết quyền. Không sinh email/mã nhân viên chỉ từ từ cuối họ tên + role khiến trùng.
+
+Request:
+service_catalog: code, category, input schema, checklist, policy references, active/version.
+service_requests: code, customerId, serviceId/type, description, scope, dueAt, status, csAssigneeId, version.
+request_attachments: requestId, documentVersionId/storageKey, checksum, scanStatus.
+technical_assessments: requestId, engineerId, feasibility, scope, effort/estimate, risk, plannedMilestones, version, status.
+assignments/handoffs và message/history cần thiết.
+
+Order/Finance:
+quotes: requestId, version, assessmentRef, lineItems, amount, currency, scope, expiresAt, terms, approvalRef, status, snapshot.
+orders: quoteId/version, customerId, termsSnapshot, funding/settlement policy snapshot, status.
+payment_intents/payments: orderId, amount, currency, provider, providerTxnId, verification source, verifiedAt/by, status.
+ledger, refunds, reconciliation và idempotency records.
+
+Project:
+projects: orderId, customerId, leadId, scopeVersion, status, dueAt, version.
+project_members: projectId, userId, memberRole, active, assignedAt.
+tasks: projectId, milestoneId, assigneeId, status, dueAt, version.
+milestones: projectId, seq, title, acceptance criteria, dueAt, status, submittedVersionId, version.
+change_requests: parent references, proposedScope, impactCost/time, approvals, version, status.
+acceptances: projectId, milestoneId, deliverableVersionId, checksum, decision/comment, decidedBy/At.
+QA, rework rounds và handover record cần thiết.
+
+Documents:
+documents/document_versions: parentType/parentId, request/project/milestone refs phù hợp, storageKey, originalName, MIME, size, checksum SHA-256, version, scanStatus, createdBy/At.
+document_access_grants: documentVersionId, granteeId, actions, expiresAt, revokedAt, grantedBy, policyRef.
+Metadata và quyền nằm trong backend; binary riêng tư; không lưu signed URL như đường dẫn sử dụng lâu dài.
+
+Support/HR:
+support_tickets: customerId, requestId/orderId/projectId, assigneeId, priority, SLA, status.
+messages có visibility để không lộ ghi chú nội bộ cho KH.
+notifications: recipientId, eventId, channel, template, delivery/read status.
+audit_logs: actorId, action, resourceType/Id, result, before/after/version phù hợp, reason, occurredAt, requestId.
+recruitment_requisitions, job_posts, applications, interviews, evaluations, offers, onboarding_approvals.
+
+Ràng buộc:
+- Unique: provider/UID; mã hồ sơ/đơn; quote(requestId,version); payment(provider,providerTxnId) khi đã có reference; project membership; document version/storage identity.
+- Với trường nullable/chưa cấp như providerTxnId, dùng index phù hợp để không chặn nhiều payment đang chờ hoặc cho trùng giao dịch thật.
+- Index theo owner/assignee/state/date, project members, deadline, audit resource/time.
+- Dữ liệu tiền dùng integer đơn vị nhỏ nhất hoặc decimal phù hợp, có currency; không dùng chuỗi hiển thị hoặc floating-point thiếu kiểm soát.
+- Time lưu thống nhất, hiển thị theo timezone cấu hình.
+- Validation server, field allowlist, optimistic locking/version/ETag cho cập nhật cạnh tranh.
+- Transaction cho cập nhật đa collection cần nhất quán; tài liệu hóa replica set/topology MongoDB cần thiết. Audit/outbox và nghiệp vụ phải có chiến lược phục hồi.
+- Ledger/audit append-only theo quyền ứng dụng; điều chỉnh tài chính qua bút toán bù có truy vết, không sửa lịch sử tùy ý.
+- Retention/soft delete theo policy, không tự xóa dữ liệu cá nhân/tài liệu thật.
+
+Migration từ role_records:
+Không suy diễn record completed là quote ACCEPTED, payment VERIFIED hoặc acceptance APPROVED.
+Phân loại legacy; migration có dry-run, backup, kiểm tra và rollback. Không chạy migration phá hủy dữ liệu thật.
+Không xóa code legacy trước khi xác định đường gọi và thay thế tương ứng; đánh dấu/loại bỏ helper Firestore cũ để tránh ghi kép.
+
+G. API, SỰ KIỆN VÀ ĐỒNG BỘ
+
+Tạo OpenAPI contract dùng chung web/Flutter. Có thể giữ prefix /api hiện tại hoặc chọn /v1 có kế hoạch tương thích; không bắt đổi endpoint chỉ vì ví dụ dưới đây.
+
+Nhóm endpoint/hành vi tối thiểu:
+Auth: session/me, MFA/refresh/revoke theo thiết kế.
+Catalog: danh mục và input schema.
+Requests: create/list/detail/update draft/submit; claim/assign/verify/request-info/reject.
+Assessments: assign/create/update/submit theo version.
+Quotes: create/list/detail/send/accept/reject; approval exception và version.
+Orders: list/detail/payment-intents; assign project khi đủ gate.
+Payments: signed provider webhook; reconcile; refunds/approve/execute; ledger/settlement.
+Projects: list/detail/members/tasks/milestones.
+Milestones: submit/accept/rework theo deliverable version.
+Changes: create/evaluate/propose/approve/reject/apply.
+Documents: private upload/init/finalize/scan status; grant/revoke/download-link hoặc gateway.
+Support: ticket/contact queue/assignment/messages/status.
+HR: requisitions/jobs/applications/interviews/offers/onboarding/AD decisions.
+Dashboard/report: aggregation đúng role/scope.
+
+Dùng command riêng cho quyết định nhạy cảm, không PATCH tùy ý status.
+Response nhất quán: data, meta, error {code,message,details}, requestId; đặc tả trường null và pagination.
+401 chưa xác thực; 403 sai quyền; 404 không tồn tại; 409 state/version conflict; 422 dữ liệu không hợp lệ; 429 rate limit; 503 dịch vụ bắt buộc chưa sẵn sàng.
+Không lộ thông tin nhạy cảm trong errors. Baseline test truy cập chéo tài nguyên tồn tại dùng 403; nếu thiết kế che sự tồn tại bằng 404, phải ghi rõ hợp đồng và có test kiểm quyền thật.
+
+Idempotency key có scope actor/command/resource, lưu request hash; cùng key khác payload phải conflict, không trả kết quả sai.
+Chống trùng bằng unique constraint/giao dịch tại server, không chỉ disable nút.
+Không cho client tự đặt owner, actor, role, verifiedBy, approvedBy hoặc trường quyết định quyền/tiền.
+
+Domain events:
+RequestSubmitted → queue/thông báo CS.
+QuoteAccepted → order snapshot/yêu cầu thanh toán.
+PaymentVerified → tính lại funding gate/thông báo AD, không tự nghiệm thu.
+ProjectAssigned → membership/thông báo KT.
+MilestoneSubmitted → KH review.
+MilestoneAccepted/ReworkRequested → tiến độ và KT.
+ChangeApproved → áp dụng scope/version khi đủ điều kiện.
+AccessGrantRevoked → chặn cấp quyền tải mới.
+RecruitmentApproved → quy trình onboarding riêng.
+
+Event/outbox và gửi FCM/email có retry/chống trùng; lỗi gửi push không làm mất quyết định nghiệp vụ đã commit.
+React/Flutter không giữ trạng thái nghiệp vụ độc lập: mutation xong refresh/invalidate API cache; sau push gọi API. Có chiến lược làm mới phù hợp, không bắt dùng realtime phức tạp khi polling đủ.
+
+H. XÁC THỰC, TÀI LIỆU VÀ THANH TOÁN AN TOÀN
+
+Xác thực:
+Baseline Firebase Authentication + MFA cho AD/nhân viên; Express xác minh token và trạng thái tài khoản/role/scope trong MongoDB.
+Đánh giá cơ chế mật khẩu/session hiện hữu, giữ phần an toàn và lập kế hoạch chuyển đổi để không khóa người dùng. Không thay hàng loạt auth thiếu migration/test.
+Nếu dùng session riêng, kiểm issuer/audience/expiry phù hợp, tokenVersion/revocation; cookie có bảo vệ phù hợp và CSRF nếu cơ chế cần.
+Không tự liên kết staff qua email của phiên Google/GitHub KH. Liên kết identity cần quy trình xác minh, quyết định cấp quyền rõ và audit.
+MFA phải được backend xác minh bằng bằng chứng tin cậy từ cơ chế đã chọn; mfaEnrolledAt hoặc boolean frontend không chứng minh phiên đã qua MFA.
+Có enrollment, challenge, recovery/re-enrollment và thu hồi phiên. Không tự giả MFA khi provider chưa cấu hình.
+Không expose Firebase service-account credentials, payment secrets, khóa ký hoặc secret backend trong VITE_* hay bundle client.
+
+File:
+Giới hạn kích thước/loại tệp, kiểm MIME/nội dung phù hợp; key an toàn, chống path traversal; quarantine → scan → SAFE/REJECTED.
+Scanner chưa cấu hình: PENDING_SCAN/chặn cấp tải theo policy, không dùng production stub luôn trả SAFE.
+Private bucket; storage rules/IAM không cho client vượt API/grant. Nếu dùng Firebase rules, test bằng emulator.
+Grant gắn đúng user/version/action/expiry/revoke; kiểm quan hệ request assignment hoặc project membership theo giai đoạn.
+URL ngắn hạn có TTL cấu hình. Revoke chặn URL mới; URL đã phát có thể còn dùng tới TTL. Nếu cần chặn ngay lần truy cập tiếp theo, dùng gateway/backend kiểm mỗi request và nêu rõ giới hạn.
+Audit cấp URL khác audit tải thực; không nói đã tải thành công chỉ vì phát link.
+Không hứa ngăn chụp màn hình, sao chép tuyệt đối hoặc thu hồi bản đã tải.
+
+Payment:
+Adapter tách provider thật, đối soát thủ công tin cậy, và fake sandbox.
+Webhook xác minh chữ ký theo provider, raw body khi cơ chế yêu cầu, replay protection, amount/currency/order/reference; chống trùng cả eventId và cùng provider transaction qua nhiều event.
+Đối soát thủ công chỉ ACC đúng scope với reference/chứng từ tiền thực nhận, lý do và audit, theo policy; ảnh khách tự tải lên không đủ.
+Fake adapter chỉ test/demo, không xác minh giao dịch production. Thiếu credentials không được báo đã tích hợp provider thật.
+Refund kiểm khoản thu hợp lệ, tiền đã hoàn/đang giữ cho các lệnh hoàn đồng thời và người duyệt; không hoàn vượt số tiền còn được phép.
+
+I. DANH SÁCH 22 HẠNG MỤC PHẢI ĐỐI CHIẾU/SỬA
+
+Đây là hiện trạng đã được ghi nhận ở bản ZIP được kiểm tra trước đó, không phải khẳng định source hiện tại chưa thay đổi. Kiểm chứng lại từng mục bằng code/test; dùng F01–F22 để theo dõi. Không cần báo cáo bên ngoài.
+
+F01 — Hồ sơ không liên thông: dashboard lấy role_records riêng theo ownerEmail/ownerRole; KH gửi thì CS không thấy. Thay bằng shared entities có customerId, assignment và truy vấn theo scope.
+F02 — Thiếu quote/version/snapshot/order/payment/refund/ledger thật. Bảng hóa đơn chung không thay thế nghiệp vụ tài chính.
+F03 — Thiếu project_members, task/milestone/QA/deliverable/change/acceptance và bàn giao có gate. Dashboard KT lệch sang vận hành hệ thống.
+F04 — Thiếu upload/download tài liệu nghiệp vụ riêng tư, scan, checksum/version, grant/revoke/expiry và audit.
+F05 — POST bản ghi chung chấp nhận module/status/assignedRole tùy ý. Đây từng là metadata cá nhân, không chứng minh đã nâng role thật; tuyệt đối không dùng làm căn cứ quyền/tiền mới.
+F06 — Nút xử lý chung chuyển completed; API cho pending → completed → pending tùy ý. Thay bằng command/state machine đúng actor.
+F07 — PATCH ID không tồn tại dùng upsert:true tạo document thiếu module/title/code. Trả 404, không tạo mới; validate và kiểm kết quả/version.
+F08 — Phiên KH có thể được gán role staff do tra email trùng trong middleware. Test trước dùng identity verifier giả lập, không chứng minh giả mạo token thật; sửa cơ chế liên kết quyền, test regression.
+F09 — Chưa có MFA thực; chỉ số 2FA mẫu không phải bằng chứng. Triển khai kiểm server trước quyền nhạy cảm.
+F10 — Sample có thể ghi vào dữ liệu live do vẫn giữ cờ isLiveDb. Tách demo/read-only và kiểm server, không chỉ đổi nhãn.
+F11 — Audit tài khoản có một phần, thao tác nghiệp vụ chưa đủ. Bổ sung audit/outbox/transaction và viewer; test lỗi ghi audit.
+F12 — Tạo tài khoản có thể báo thành công dù chỉ lưu RAM khi DB chưa sẵn sàng, kể cả production. Production phải từ chối thao tác cần persistence; không mất tài khoản sau restart.
+F13 — Async route/middleware Express thiếu chuyển lỗi tập trung; DB throw có thể treo request/unhandledRejection. Bọc đầy đủ, trả lỗi có kiểm soát, test DB failure.
+F14 — Admin cuối có thể tự hạ role rồi mất quyền bootstrap. Chặn mọi thao tác làm mất Admin active cuối bằng cơ chế nguyên tử, kể cả cạnh tranh; có recovery được kiểm soát.
+F15 — Rate limit tin X-Forwarded-For từ client. Trust proxy đúng topology, lấy IP tin cậy, giới hạn thêm tài khoản/phiên; dùng store chia sẻ khi nhiều instance.
+F16 — Tab rỗng fallback sang bản ghi/module khác, ví dụ billing tạo vào projects. Đúng activeTab + schema; empty đúng module; audit/finance dùng màn hình riêng.
+F17 — KPI, biểu đồ, lịch, contact và notification còn cố định dù gắn nhãn live. Tính aggregation backend; event notification thật; gắn demo ở khối chưa có dữ liệu.
+F18 — HR/CS chủ yếu menu/bản ghi chung; contact lưu nhưng thiếu queue xử lý. Tạo pipeline và ticket CRM có scope, assignee, hội thoại, SLA/lịch sử.
+F19 — Chưa có Flutter thực/API contract đầy đủ. Request HTTP gắn mobile không phải Android test; Flutter phải gọi chung API và không ghi kép Firestore.
+F20 — Hướng dẫn npm install từng lỗi peer dependency esbuild/Vite; ZIP có bun.lock nhưng README hướng npm; env server/.env.local và build backend chưa thống nhất. Chọn dependency tương thích, một package manager/lockfile, cài sạch và README đúng. Không dùng --force/--legacy-peer-deps làm giải pháp cuối.
+F21 — Thiếu schema/index/idempotency/concurrency/pagination cho nghiệp vụ; mã nhân viên từ tên+role dễ trùng; chưa có thuộc tính tổ chức. Bổ sung phù hợp, không suy diễn cơ cấu.
+F22 — Thiếu bằng chứng E2E/CI/OpenAPI/backup-restore/monitoring; rules test regex chưa là security test emulator; bundle có cảnh báo lớn. Hoàn thiện kiểm chứng thực và tối ưu theo đo đạc.
+
+Vị trí nên kiểm tra trong source nếu còn tồn tại:
+server.ts; src/utils/dashboardData.ts; src/utils/dashboardLocale.ts;
+src/components/dashboard/RoleDashboardShell.tsx; RoleModuleView.tsx; DashboardOverview.tsx;
+src/components/dashboard/AdminProvisioningPanel.tsx;
+src/utils/storageRouting.ts; src/services/firebaseClient.ts;
+src/utils/heroData.ts; src/components/SiteFooter.tsx;
+server.test.ts; firestore.rules.test.ts; firestore.rules;
+package.json; lockfile; README.md; .env.example.
+Đây là điểm tìm kiếm, không bảo đảm mọi tệp vẫn ở đúng đường dẫn. Kiểm kê trước khi sửa.
+
+Giữ phần tốt nếu kiểm chứng được: khung React/Express/MongoDB, role codes, session verification/revocation, Google/GitHub OAuth, provisioning Admin/nhân viên, CORS/Origin/header guards và UI dùng chung. Không xóa rồi dựng lại chỉ để dễ làm.
+
+J. POLICY CHƯA CHỐT VÀ CÁCH TIẾP TỤC
+
+Các giá trị sau chưa được quyết định chính thức:
+Danh mục/gói dịch vụ chi tiết; tỷ lệ/lịch đặt cọc; tất toán/release tài liệu; ngưỡng giảm giá/refund; người duyệt theo cấp; SLA/escalation; số vòng sửa; cơ cấu phòng ban; watermark; grant TTL/retention; quy trình recovery MFA/onboarding; điều khoản học thuật/bản quyền/sở hữu.
+
+Không hỏi lại toàn bộ như một bảng câu hỏi trước khi làm.
+Tạo policy model + UI cấu hình + decision log; policy có version và snapshot trong hợp đồng.
+Thiếu policy nhạy cảm trong production thì báo POLICY_NOT_CONFIGURED và chặn hành động liên quan, không âm thầm giả giá trị.
+Demo/test được seed policy giả rõ nhãn để kiểm luồng; không dùng giá trị đó như quyết định của chủ dự án.
+Tiếp tục những phần độc lập; chỉ hỏi đúng quyết định làm chặn bước cần thực hiện. Không xem việc viết tài liệu hoặc tạo UI cấu hình là đã có policy production được duyệt.
+
+K. KIỂM THỬ VÀ 12 TIÊU CHÍ NGHIỆM THU
+
+AT-01: KH A không xem/sửa/tải hồ sơ và tệp KH B bằng cách thay ID. Tài nguyên tồn tại, bị chặn, có audit từ chối.
+AT-02: CS đính kèm biên lai rồi cố xác minh tiền: không chuyển payment VERIFIED.
+AT-03: Webhook lặp cùng providerTxnId, kể cả gửi đồng thời: chỉ một hiệu ứng ledger hợp lệ.
+AT-04: ACC tải/xem metadata nhạy cảm tệp đồ án: 403; chứng từ tài chính hợp lệ vẫn dùng được.
+AT-05: HR đọc request/order/project/tài liệu khách: 403.
+AT-06: AD tạo project khi KH chưa accept quote: 409; thêm test chưa đủ funding cũng bị chặn.
+AT-07: Sửa giá/scope sau quote ACCEPTED bị chặn; thay đổi hợp lệ tạo change/version mới, snapshot cũ giữ nguyên.
+AT-08: KT ngoài dự án PATCH task, kể cả đổi projectId trong payload: 403.
+AT-09: KH từ chối milestone: REWORK_REQUIRED/REWORK, có comment và vòng mới gắn đúng bản giao; không tự complete.
+AT-10: Grant hết hạn/revoke: không cấp URL mới. Test URL đã cấp theo TTL hoặc gateway, không tuyên bố thu hồi tức thì nếu không làm được.
+AT-11: Payment VERIFIED khi chưa nghiệm thu: project không tự ACCEPTED/CLOSED, không tự final handover.
+AT-12: Onboarding được duyệt/tạo staff role: chưa có quyền dự án nếu chưa được assign.
+
+Regression cần có:
+- PATCH nonexistent không upsert, body rỗng/sai kiểu/sửa trường cấm.
+- Sample không ghi live; tab rỗng không sang module khác.
+- Google/GitHub KH trùng email staff không tự thăng quyền.
+- Phiên nhân viên chưa hoàn tất MFA không thực hiện quyền cần MFA.
+- Khóa/đổi role/thu hồi phiên có hiệu lực.
+- DB=null/lỗi read/write/restart không báo tạo tài khoản giả thành công, request không treo.
+- Khóa/hạ role Admin cuối, kể cả hai cập nhật đồng thời.
+- X-Forwarded-For giả không vượt limiter trong topology được cấu hình.
+- Quote expired/duplicate accept, version cũ và concurrent update.
+- Webhook sai chữ ký/amount/currency/replay, refund vượt tiền/cạnh tranh.
+- Audit/outbox failure và notification retry.
+- Tệp pending/unsafe, request chưa có project, grant sai người/action/version, revoke và membership hết hiệu lực.
+- Interview trùng lịch, onboarding retry, nội dung tin nhắn nội bộ không lộ KH.
+- Pagination/cursor và KPI theo scope/dữ liệu thật.
+
+Test quyền phải có positive control: tài nguyên tồn tại và actor đúng quyền thao tác được. Endpoint chưa triển khai trả 404 không phải test phân quyền đạt.
+Unit test cho quy tắc; integration trên MongoDB test phù hợp; Firebase emulator khi dùng rules/Auth/Storage; browser E2E cho chuyển giao giữa sáu vai trò và kiểm UI.
+Một kịch bản E2E chính: KH gửi → CS nhận → KT đánh giá → CS báo giá → KH accept → ACC xác minh → AD phân công → KT submit → KH từ chối → KT sửa/version mới → KH duyệt → ACC settlement → KT bàn giao → CS đóng. HR có E2E độc lập.
+Dùng dữ liệu giả/môi trường test; không giao dịch tiền thật.
+Phân biệt mock, emulator, staging, dịch vụ thật. Không coi test giả lập OAuth là OAuth thật, request mobile là Android test, build là E2E, regex rules là kiểm quyền storage, hoặc phát signed URL là đã tải thành công.
+
+L. THỨ TỰ TRIỂN KHAI VÀ CÁCH LÀM TRONG MỖI LƯỢT
+
+Giai đoạn 1 — Ổn định nền:
+Kiểm kê source; cài sạch/lockfile/env; build web/API; async error; persistence tài khoản; identity linking; bảo vệ Admin cuối; MFA; PATCH; sample/live; proxy/rate limit. Chạy regression phù hợp.
+Giữ ứng dụng chạy được qua từng thay đổi, không gom refactor lớn trước khi kiểm thử.
+
+Giai đoạn 2 — Hợp đồng:
+Schema/index, permission matrix, state machines, policy config, OpenAPI, audit/outbox, idempotency/version và decision log.
+
+Giai đoạn 3 — Tiếp nhận đến order:
+Catalog → request/CS queue → assessment assignment → quote/approval/version → KH accept → order; nối dashboard và kiểm một hồ sơ dùng chung.
+
+Giai đoạn 4 — Tài chính/phân công:
+Payment adapter/đối soát/ledger/refund → funding → project/member/workload; test tiền và concurrency.
+
+Giai đoạn 5 — Thực hiện/bàn giao:
+Task/milestone/QA/version → rework/change → acceptance → settlement → handover/close có gate.
+
+Giai đoạn 6 — Hoàn thiện tài liệu:
+Private upload/storage, scan, checksum, grant/revoke/expiry, download/gateway, audit. Quyền và bảo mật cơ bản phải được làm cùng entity từ trước, không chờ tới giai đoạn này mới bảo vệ tệp.
+
+Giai đoạn 7 — HR/CS và dữ liệu thật:
+Recruitment/onboarding; ticket/contact queue/CRM; notifications; KPI backend; landing đúng dịch vụ.
+
+Giai đoạn 8 — Flutter/vận hành:
+Flutter dùng chung auth/API, tối thiểu luồng KH: đăng nhập, tạo/theo dõi yêu cầu, báo giá, payment status, milestone/review, tài liệu và hỗ trợ.
+Nêu rõ role/màn hình mobile còn thiếu; không báo hoàn thiện mobile sáu vai trò nếu chỉ có KH.
+CI, staging, E2E, monitoring, backup/restore và runbook; tối ưu bundle bằng lazy loading/code splitting khi có số đo.
+
+Trong mỗi lượt:
+- Xem source hiện có và checkpoint trước, không khởi động lại từ đầu.
+- Nêu ngắn phần sắp sửa, trực tiếp sửa code và chạy test thích hợp.
+- Hoàn thành một phần đủ chạy, nối API/UI và cập nhật truy vết; không tạo hàng loạt placeholder.
+- Tiếp tục phần kế tiếp nếu còn khả năng thực hiện; không chỉ đưa kế hoạch rồi chờ tôi nói “làm đi”.
+- Nếu môi trường không có runtime/SDK/DB/browser/credential: hoàn thành phần mã/cấu hình có thể làm, ghi rõ chưa chạy gì và cách kiểm ở môi trường đích; không thay chức năng thật bằng thành công giả.
+- Nếu đến giới hạn lượt, lưu checkpoint có việc đã xong, đang làm, tệp liên quan, kết quả test và bước tiếp theo. Không nói hoàn tất toàn hệ thống.
+
+M. ĐẦU RA VÀ TIÊU CHUẨN BÁO CÁO
+
+Cung cấp code thực, frontend/backend chạy được trong phạm vi đã hoàn thành và tài liệu nội bộ tương đương:
+README.md: package manager/version, cài sạch, env, MongoDB topology, Firebase, bootstrap Admin, dev/build/start web/API, test và Flutter.
+.env.example: biến cần thiết với placeholder an toàn; không nhúng secrets.
+docs/traceability.md: từng F01–F22 và UC-01–UC-18 và AT-01–AT-12 → code → test → trạng thái/bằng chứng.
+docs/architecture.md; docs/data-model.md; docs/permissions.md; docs/state-machines.md.
+docs/openapi.yaml; docs/decision-log.md; docs/migration.md.
+docs/test-report.md: lệnh đã chạy, môi trường, pass/fail/skipped/blocker thực.
+docs/runbook.md: deploy staging/production, readiness/health, log/monitoring, backup/restore/recovery.
+
+Các trạng thái trong truy vết: chưa làm, đang làm, đã code/chưa kiểm chứng, đã kiểm chứng, bị chặn. Không gộp “đã code” thành “đã xong”.
+Migration/seed/demo có kiểm soát môi trường, không sửa dữ liệu thật. Chuẩn bị bản sửa review được; không tự deploy production, xóa dữ liệu thật hay chạy giao dịch thật.
+Không xóa test lỗi để đạt xanh, không dùng TODO/stub thay thành chức năng hoàn tất.
+Không đưa secret/token/PII/tài liệu khách vào source hoặc log; audit chỉ giữ dữ liệu cần thiết đã giảm thiểu.
+Build frontend thành công không chứng minh backend/payment/storage/mobile đã hoạt động.
+Nếu báo AT đạt, phải có test đã thực thi và bằng chứng; nếu không có môi trường thì ghi chưa kiểm chứng.
+
+Cuối mỗi phần, trả ngắn:
+1) Hành vi đã chạy được.
+2) Tệp/module chính thay đổi.
+3) F/UC/AT đã xử lý và còn thiếu.
+4) Lệnh đã chạy cùng kết quả và loại môi trường.
+5) Blocker/cấu hình/quyết định còn chờ.
+6) Phần tiếp theo/checkpoint.
+
+LỆNH BẮT ĐẦU
+
+Bây giờ hãy kiểm kê mã nguồn AstraAI đang mở, xác định entrypoint, package manager, scripts, auth, DB và luồng dashboard. Dùng chính prompt này làm baseline tự đầy đủ, không yêu cầu file Word hay báo cáo tham chiếu. Đối chiếu 22 hạng mục với source thực tế, sau đó trực tiếp sửa Giai đoạn 1 và chạy kiểm tra trong môi trường cho phép. Nếu mục đã sửa ở source mới thì kiểm chứng rồi chuyển sang mục còn thiếu. Không dừng ở phần mô tả kế hoạch.
+

@@ -1,0 +1,1021 @@
+# MASTER PROMPT — ASTRAAI COMPREHENSIVE AUDIT, REFACTOR & PRODUCTION READINESS
+
+## 1. VAI TRÒ CỦA BẠN
+
+Bạn sẽ đảm nhận đồng thời các vai trò chuyên gia sau:
+
+- Senior Software Architect.
+- Senior Full-stack Engineer (React, TypeScript, Node.js, Express).
+- Senior Backend Engineer (MongoDB, Firebase Authentication).
+- Database Architect (MongoDB Schema, Indexing, Data Integrity).
+- DevOps / Cloud Infrastructure Engineer.
+- Application Security Engineer.
+- QA Engineer / Professional Software Tester.
+- Mobile SDK / Flutter Integration Engineer.
+
+Nhiệm vụ của bạn là phân tích, kiểm tra, khắc phục và tối ưu toàn bộ dự án **AstraAI** dựa trên hai nguồn đầu vào:
+
+1. File báo cáo PDF: `Bao_cao_ra_soat_du_an_AstraAI_2026-11-28.pdf`.
+2. Toàn bộ mã nguồn dự án AstraAI đang được mở trong Google AI Studio.
+
+Đây là nhiệm vụ cải thiện một sản phẩm phần mềm hiện có, không phải tạo một dự án mới.
+
+Mục tiêu cuối cùng là đưa AstraAI đến trạng thái ổn định, nhất quán về kiến trúc, an toàn dữ liệu, hoạt động chính xác giữa Frontend - Backend - MongoDB - Firebase, có khả năng triển khai thực tế và dễ bảo trì, mở rộng trong tương lai.
+
+---
+
+# 2. YÊU CẦU ĐẦU TIÊN: ĐỌC VÀ PHÂN TÍCH TOÀN BỘ BÁO CÁO PDF
+
+Trước khi chỉnh sửa bất kỳ file nào, hãy đọc đầy đủ file PDF được đính kèm.
+
+Không được chỉ đọc phần kết luận tổng quan.
+
+Phải đọc toàn bộ 7 trang, đặc biệt:
+
+- Phần tóm tắt điều hành.
+- Phần kết quả kiểm tra và giới hạn xác minh.
+- Phần phân tích MongoDB.
+- Phần phân tích Firebase.
+- Toàn bộ 14 phát hiện kỹ thuật F-01 đến F-14.
+- Phần đánh giá ưu điểm hiện có.
+- Phần thứ tự khắc phục đề xuất.
+- Phần kiểm tra trực tiếp trên MongoDB Atlas và Firebase Console.
+- Phần kết luận cuối cùng.
+
+Sau khi đọc PDF, hãy đối chiếu từng phát hiện với mã nguồn hiện tại.
+
+Lưu ý quan trọng:
+
+Báo cáo PDF là kết quả rà soát tại thời điểm 28/11/2026. Những lỗi được nêu trong báo cáo phải được xác minh lại trên source code hiện tại trước khi sửa.
+
+Không được tự động xem mọi phát hiện là lỗi vẫn còn tồn tại nếu mã nguồn đã được cập nhật.
+
+Phải phân biệt rõ:
+
+1. Lỗi đã xác nhận bằng mã nguồn hoặc có thể tái hiện.
+2. Lỗi có nguy cơ xảy ra nhưng cần xác minh thêm.
+3. Vấn đề chỉ xuất hiện trong môi trường production.
+4. Vấn đề cần quyền truy cập MongoDB Atlas hoặc Firebase Console.
+5. Vấn đề đã được khắc phục trong source code mới.
+
+Không được tự bịa ra kết quả kiểm thử hoặc tuyên bố đã kết nối thành công với CSDL thật nếu chưa có bằng chứng.
+
+---
+
+# 3. NGUYÊN TẮC BẢO TOÀN DỰ ÁN
+
+Đây là yêu cầu cực kỳ quan trọng.
+
+Tôi không muốn bạn phá hủy kiến trúc hiện tại và viết lại toàn bộ dự án theo một mẫu khác.
+
+Phải tuân thủ các nguyên tắc sau:
+
+1. Giữ nguyên tên dự án AstraAI.
+2. Giữ nguyên những chức năng nghiệp vụ hiện đang hoạt động đúng.
+3. Giữ nguyên cấu trúc giao diện và phong cách thiết kế hiện tại, trừ khi có lỗi thực sự cần sửa.
+4. Không tự ý thay đổi thiết kế UI/UX chỉ vì muốn sử dụng một giao diện khác.
+5. Không xóa các module nghiệp vụ hiện có.
+6. Không tự ý đổi tên collection, database hoặc các trường dữ liệu khi chưa phân tích ảnh hưởng.
+7. Không tạo thêm cơ sở dữ liệu mới để giải quyết vấn đề sai lệch cấu hình.
+8. Không chuyển hệ thống từ MongoDB sang PostgreSQL, MySQL hoặc một database khác.
+9. Không tạo thêm một nguồn dữ liệu nghiệp vụ thứ hai.
+10. Không sử dụng localStorage hoặc dữ liệu giả để thay thế dữ liệu MongoDB thật.
+11. Không viết lại những thành phần đang hoạt động tốt nếu không có lý do kỹ thuật.
+12. Không tạo những bản demo giả nhưng hiển thị như dữ liệu thực tế.
+13. Không xóa code legacy trước khi xác định các callsite và sự phụ thuộc.
+14. Không làm mất dữ liệu hiện có trong quá trình sửa chữa.
+
+Ưu tiên phương pháp sửa lỗi có kiểm soát:
+
+- Root Cause Analysis.
+- Minimal Safe Changes.
+- Backward Compatibility.
+- Database Migration Safety.
+- Regression Testing.
+- Production Readiness Verification.
+
+Nếu một thay đổi có thể làm ảnh hưởng dữ liệu đang sử dụng, phải phân tích tác động và đưa ra kế hoạch migration trước.
+
+Không được tự ý xóa dữ liệu, reset database, drop collection, xóa tài khoản người dùng hoặc thay đổi database production.
+
+---
+
+# 4. KIẾN TRÚC MỤC TIÊU CẦN ĐẠT ĐƯỢC
+
+Hãy kiểm tra lại toàn bộ kiến trúc và chuẩn hóa theo định hướng sau.
+
+## 4.1. Frontend
+
+Công nghệ hiện có:
+
+- React 19.
+- Vite 8.
+- TypeScript.
+
+Yêu cầu:
+
+- Frontend chỉ chịu trách nhiệm hiển thị và tương tác.
+- Toàn bộ dữ liệu nghiệp vụ phải được lấy từ Backend API.
+- Không sử dụng dữ liệu giả để thay thế dữ liệu thật.
+- Không lưu thông tin đăng nhập nhạy cảm trong localStorage.
+- Xử lý loading, empty state, error state và retry rõ ràng.
+- Quản lý state nhất quán.
+- Xử lý lỗi API tập trung.
+- Có kiểm soát phiên đăng nhập và hết hạn token.
+- Kiểm tra responsive trên desktop, tablet và mobile.
+- Không làm mất những chức năng hiện tại của các dashboard.
+
+## 4.2. Backend
+
+Công nghệ hiện có:
+
+- Node.js.
+- Express 4.
+- TypeScript.
+- MongoDB.
+
+Yêu cầu:
+
+- Chuẩn hóa API.
+- Phân chia rõ Routes, Controllers, Services, Policies, Schemas và Database.
+- Tách biệt xử lý nghiệp vụ khỏi xử lý giao diện.
+- Kiểm tra request bằng schema validation.
+- Xử lý lỗi tập trung.
+- Kiểm soát RBAC và quyền truy cập tài nguyên.
+- Chống IDOR.
+- Chống duplicate requests.
+- Có transaction hoặc cơ chế đảm bảo tính nhất quán phù hợp cho nghiệp vụ tài chính.
+- Có audit log.
+- Có rate limiting thực sự phù hợp với môi trường nhiều instance.
+- Có health check và diagnostics đáng tin cậy.
+
+Không được để frontend tự quyết định quyền truy cập. Tất cả quyền quan trọng phải được xác minh tại backend.
+
+## 4.3. MongoDB — nguồn dữ liệu nghiệp vụ chính
+
+Định hướng kiến trúc:
+
+MongoDB là nguồn dữ liệu chính thức và duy nhất cho toàn bộ dữ liệu nghiệp vụ của AstraAI.
+
+Các module cần sử dụng chung nguồn dữ liệu này, bao gồm:
+
+- Users.
+- Staff accounts.
+- Service requests.
+- Quotes.
+- Orders.
+- Projects.
+- Payments.
+- Ledger entries.
+- Documents.
+- Document versions.
+- Audit logs.
+- Idempotency keys.
+- Schema migrations.
+- Các collection nghiệp vụ khác đang được sử dụng trong dự án.
+
+Không tạo thêm database hoặc collection trùng lặp chỉ để xử lý vấn đề kết nối.
+
+Phải kiểm tra lại toàn bộ schema, quan hệ logic, index, unique constraints và TTL indexes.
+
+## 4.4. Firebase
+
+Không được mặc định Firebase Firestore tiếp tục là database nghiệp vụ.
+
+Hãy kiểm tra cách Firebase được sử dụng trong source hiện tại.
+
+Định hướng cần đánh giá:
+
+- Firebase Authentication: phục vụ xác thực nếu hệ thống đang sử dụng.
+- Google Sign-In: xác thực người dùng.
+- Firebase ID Token: được Backend xác minh.
+- MongoDB: lưu trữ hồ sơ và dữ liệu nghiệp vụ chính.
+- Firestore: chỉ tiếp tục sử dụng nếu có nhu cầu thực tế và được xác định rõ ràng.
+
+Nếu Firestore không còn được sử dụng làm kho dữ liệu nghiệp vụ, hãy đánh dấu các hàm legacy và đề xuất loại bỏ có kiểm soát.
+
+Không được tự ý xóa Firebase Authentication hoặc các chức năng Google Sign-In đang hoạt động.
+
+---
+
+# 5. KHẮC PHỤC TOÀN BỘ 14 VẤN ĐỀ TRONG BÁO CÁO
+
+Đây là phần bắt buộc. Không được bỏ sót bất kỳ mã lỗi nào từ F-01 đến F-14.
+
+## F-01 — Sửa lỗi khởi chạy production
+
+Báo cáo ghi nhận:
+
+- `package.json` đang sử dụng `node server.ts`.
+- Node 22.16.0 không thực thi được lệnh này trong lần kiểm thử.
+- `build:server` đang dùng `tsc --noEmit`.
+- Chưa có JavaScript output phù hợp cho production.
+
+Yêu cầu:
+
+- Kiểm tra lại cấu trúc TypeScript.
+- Thiết lập pipeline build server hoàn chỉnh.
+- Đảm bảo production chạy được bằng JavaScript đã biên dịch hoặc một TypeScript runtime tương thích được khai báo đầy đủ.
+- Đồng bộ npm scripts.
+- Kiểm tra start, build và dev.
+- Thêm production startup smoke test.
+- Đảm bảo server khởi động và kết nối MongoDB thành công trước khi nhận request nghiệp vụ.
+
+Tiêu chí hoàn thành:
+
+`npm ci`, `npm run build`, `npm start` phải chạy thành công trong môi trường Node được lựa chọn.
+
+## F-02 — Đồng bộ MongoDB database
+
+Báo cáo ghi nhận:
+
+- Code mặc định sử dụng database `astraai`.
+- Liên kết MongoDB Atlas người dùng cung cấp đang mở database `LS-Database`.
+- Chưa có bằng chứng xác nhận môi trường production đang sử dụng database nào.
+
+Yêu cầu:
+
+- Kiểm tra toàn bộ MongoDB connection logic.
+- Kiểm tra `MONGODB_URI`.
+- Kiểm tra `MONGODB_DB_NAME`.
+- Kiểm tra database name fallback.
+- Xác nhận chính xác database được sử dụng tại runtime.
+- Kiểm tra tất cả các service có đang dùng chung MongoDB connection hay không.
+- Kiểm tra diagnostics có phản ánh đúng database thực tế hay không.
+
+Định hướng database cần đối chiếu:
+
+`LS-Database`
+
+Tuy nhiên, chỉ sử dụng tên này làm database chính thức sau khi xác nhận với cấu hình môi trường và dữ liệu hiện có.
+
+Không được tự động chuyển database hoặc ghi dữ liệu vào một database khác.
+
+Bổ sung fail-fast khi cấu hình database production không hợp lệ.
+
+Không cho phép ứng dụng tự tạo một database trống rồi hoạt động như thể đang kết nối đúng database.
+
+## F-03 — Đồng bộ Firebase project và Firestore database
+
+Báo cáo phát hiện:
+
+Trong source:
+
+- Firebase Project ID: `graceful-weft-cpt51`.
+- Firestore Database ID: `ai-studio-astraai-bbc50e97-7542-438c-a972-5f95f3a72ae6`.
+
+Trong liên kết Firebase Console người dùng cung cấp:
+
+- Project ID: `ls-mobileapp`.
+- Database ID: `-default-`.
+
+Yêu cầu:
+
+- Kiểm tra toàn bộ Firebase configuration.
+- Kiểm tra frontend Firebase Client.
+- Kiểm tra Firebase Admin.
+- Kiểm tra Google Sign-In.
+- Kiểm tra ID Token verification.
+- Kiểm tra Authorized Domains.
+- Kiểm tra service-account permissions.
+- Kiểm tra Firestore database ID.
+- Kiểm tra sự nhất quán giữa client và server.
+
+Đích Firebase cần đối chiếu với project thực tế:
+
+`ls-mobileapp`
+
+Database cần đối chiếu:
+
+`-default-`
+
+Không thay đổi cấu hình một chiều.
+
+Không chỉ sửa Project ID ở frontend mà bỏ quên Firebase Admin.
+
+Không hard-code thông tin cấu hình production trong mã nguồn.
+
+Sử dụng biến môi trường hoặc một cơ chế quản lý cấu hình tập trung phù hợp.
+
+Nếu không thể xác minh project chính thức, hãy dừng thao tác thay đổi cấu hình và đưa ra hướng dẫn cụ thể.
+
+## F-04 — Sửa cơ chế tạo MongoDB indexes
+
+Đây là vấn đề ưu tiên rất cao.
+
+Kiểm tra:
+
+`ensureCanonicalIndexes()` trong `src/server/dbSchema.ts`.
+
+Khắc phục:
+
+- Không nuốt lỗi tạo index.
+- Không sử dụng catch rỗng.
+- Log đầy đủ tên index và nguyên nhân thất bại.
+- Phân biệt index bắt buộc và index tùy chọn.
+- Unique indexes phải được kiểm tra.
+- Kiểm tra TTL indexes.
+- Phát hiện dữ liệu duplicate trước khi tạo unique index.
+- Không tự ý xóa duplicate records.
+- Chỉ ghi migration marker sau khi xác minh index thành công.
+
+Nếu index quan trọng không tồn tại, hệ thống phải báo lỗi rõ ràng và không được tuyên bố database đã sẵn sàng.
+
+Đặc biệt kiểm tra các collection:
+
+- payments.
+- orders.
+- quotes.
+- projects.
+- document_versions.
+- idempotency_keys.
+- users.
+
+## F-05 — Chuẩn hóa giới hạn upload
+
+Báo cáo ghi nhận sự không đồng nhất:
+
+- Policy: 25 MB.
+- Endpoint upload: 10 MB.
+- JSON body limit: 15 MB.
+- Client gửi nội dung base64.
+
+Yêu cầu:
+
+- Xác định một giới hạn upload thống nhất.
+- Đồng bộ frontend, backend, policy và API.
+- Xử lý chính xác việc base64 làm tăng kích thước payload.
+- Ưu tiên multipart/form-data hoặc streaming binary.
+- Không cho phép vượt giới hạn bằng cách gọi trực tiếp API.
+- Xử lý lỗi upload rõ ràng.
+- Kiểm tra upload ở ngưỡng tối đa và các trường hợp file lỗi.
+
+## F-06 — Hoàn thiện hệ thống quét mã độc tài liệu
+
+Kiểm tra toàn bộ document upload lifecycle.
+
+Yêu cầu:
+
+- Triển khai server-side scanner hoặc tích hợp dịch vụ quét file đáng tin cậy.
+- Không tin vào `scannerVerdict` do client gửi.
+- Không cho client tự đánh dấu SAFE.
+- Có trạng thái `PENDING_SCAN`, `SAFE`, `INFECTED`, `FAILED`.
+- Có retry và timeout.
+- Có log kết quả quét.
+- Chỉ cho tải xuống file đã được xác nhận an toàn.
+- Có cơ chế xử lý khi scanner ngừng hoạt động.
+
+Không được mở quyền download chỉ để làm cho tính năng chạy được.
+
+## F-07 — Chuyển hệ thống lưu trữ file sang giải pháp bền vững
+
+Báo cáo ghi nhận:
+
+- File đang được lưu bằng `fs.writeFile`.
+- Đường dẫn mặc định `storage/private-docs`.
+- Chưa thấy object storage production.
+
+Yêu cầu:
+
+- Phân tích môi trường triển khai thực tế.
+- Đề xuất object storage phù hợp.
+- Kiểm tra khả năng dùng Google Cloud Storage hoặc dịch vụ tương thích.
+- Lưu metadata và checksum trong MongoDB.
+- Bảo vệ file bằng private access.
+- Sử dụng signed URL hoặc backend download gateway có kiểm soát.
+- Có backup và retention policy.
+- Có kiểm soát truy cập theo vai trò và quyền sở hữu tài liệu.
+
+Không tự động chuyển đổi file cũ nếu chưa có migration plan và xác minh dữ liệu.
+
+## F-08 — Khắc phục GitHub OAuth exchange code
+
+Kiểm tra `githubExchangeCodes = new Map()` trong `server.ts`.
+
+Yêu cầu:
+
+- Không phụ thuộc vào RAM của một instance.
+- Lưu trữ trạng thái exchange có thời hạn bằng MongoDB.
+- Sử dụng TTL index.
+- Hash code nếu phù hợp.
+- Sử dụng thao tác consume nguyên tử.
+- Ngăn chặn sử dụng code nhiều lần.
+- Xử lý callback khi nhiều server instance.
+- Xử lý trường hợp process restart.
+- Bảo vệ chống CSRF và replay attack.
+
+Kiểm thử callback và exchange trên nhiều instance hoặc mô phỏng restart.
+
+## F-09 — Đồng bộ Node.js và dependencies
+
+Báo cáo ghi nhận:
+
+- `package.json` khai Node >=22.
+- CI đang sử dụng Node 22.
+- Firebase dependencies trong lockfile được ghi nhận yêu cầu Node >=24.12.0.
+
+Yêu cầu:
+
+- Kiểm tra lại package-lock hiện tại.
+- Kiểm tra engine của tất cả dependency quan trọng.
+- Chốt một phiên bản Node.js cụ thể.
+- Đảm bảo tương thích với Vite 8 và Firebase SDK.
+- Đồng bộ `package.json`, `package-lock.json`, CI và tài liệu setup.
+- Bổ sung `.nvmrc` hoặc `.node-version`.
+- Kiểm tra cài đặt sạch bằng `npm ci`.
+
+Không nâng cấp dependency hàng loạt một cách tùy tiện.
+
+Nếu nâng cấp phiên bản Node, phải đánh giá tương thích với nền tảng hosting hiện tại.
+
+## F-10 — Đánh giá và hoàn thiện Mobile
+
+Báo cáo ghi nhận:
+
+`mobile/` hiện là Dart client/service package, chưa phải ứng dụng Flutter hoàn chỉnh.
+
+Yêu cầu:
+
+- Xác định rõ mobile hiện tại là SDK hay ứng dụng độc lập.
+- Kiểm tra toàn bộ Dart models.
+- Kiểm tra API client.
+- Kiểm tra token management.
+- Kiểm tra Firebase Auth integration.
+- Kiểm tra khả năng refresh và logout.
+- Kiểm tra secure token storage.
+- Kiểm tra các API contract giữa mobile và backend.
+
+Không được tuyên bố mobile đã hoàn chỉnh nếu chưa có ứng dụng Flutter thực tế.
+
+Nếu chỉ là SDK, hãy tối ưu SDK và tài liệu tích hợp.
+
+Nếu mục tiêu là ứng dụng Flutter, hãy lập kế hoạch riêng, không làm ảnh hưởng đến hệ thống web đang hoạt động.
+
+## F-11 — Khắc phục dữ liệu mô phỏng trên Dashboard
+
+Kiểm tra:
+
+- `DashboardOverview.tsx`.
+- `dashboardData.ts`.
+- Performance chart.
+- Progress rings.
+- Schedule.
+- Linked contacts.
+- Upcoming events.
+
+Yêu cầu:
+
+- Xác định chính xác dữ liệu nào lấy từ MongoDB thông qua API.
+- Dữ liệu nào đang hard-code.
+- Dữ liệu nào là Demo Preview.
+- Không hiển thị dữ liệu giả như dữ liệu thật.
+- Nếu chưa có API, phải ghi rõ Demo Preview.
+- Nếu có API, phải lấy dữ liệu từ backend.
+- Kiểm tra mọi dashboard và mọi vai trò.
+
+## F-12 — Chuẩn hóa nhãn định tuyến dữ liệu Mobile và Firebase
+
+Kiểm tra:
+
+- `src/utils/storageRouting.ts`.
+- `RoleModuleView.tsx`.
+- Các hàm hiển thị storage target.
+
+Yêu cầu:
+
+- Chỉ sử dụng một nguồn cấu hình storage metadata.
+- Không có thông báo mobile → Firebase Firestore nếu hệ thống thực tế đang sử dụng MongoDB.
+- Tất cả dashboard phải hiển thị thống nhất.
+- Tránh gây hiểu nhầm cho Admin khi kiểm tra dữ liệu.
+
+## F-13 — Sửa database diagnostics
+
+Kiểm tra endpoint:
+
+`/api/admin/db-diagnostics`
+
+Không được tiếp tục chỉ đếm các collection legacy nếu hệ thống nghiệp vụ đã chuyển sang cấu trúc mới.
+
+Phải kiểm tra và cập nhật các collection nghiệp vụ thực tế:
+
+- users.
+- staff_accounts.
+- service_requests.
+- quotes.
+- orders.
+- projects.
+- payments.
+- ledger_entries.
+- documents.
+- document_versions.
+- audit_logs.
+- idempotency_keys.
+- schema_migrations.
+
+Yêu cầu:
+
+- Hiển thị đúng số lượng records.
+- Hiển thị chính xác database name.
+- Kiểm tra index health.
+- Kiểm tra migration status.
+- Hiển thị trạng thái kết nối.
+- Không tiết lộ thông tin nhạy cảm.
+- Phân biệt database unavailable và collection empty.
+
+## F-14 — Hoàn thiện Firestore Rules và pipeline kiểm thử
+
+Báo cáo ghi nhận:
+
+- Có `firestore.rules`.
+- Có `firestore.rules.test.ts`.
+- Chưa có Firebase Emulator integration.
+- Chưa thấy pipeline publish rules trong ZIP.
+
+Yêu cầu:
+
+Nếu Firestore vẫn được sử dụng:
+
+- Thiết lập Firebase configuration.
+- Thiết lập Firebase CLI.
+- Thiết lập project alias.
+- Thiết lập database ID phù hợp.
+- Kiểm thử bằng Firebase Emulator.
+- Kiểm tra quyền đọc và ghi.
+- Kiểm tra truy cập trái phép.
+- Kiểm tra các trường hợp thiếu authentication.
+- Đồng bộ rules giữa source và môi trường triển khai.
+- Có quy trình review trước khi deploy.
+
+Nếu Firestore không còn là kho dữ liệu nghiệp vụ:
+
+- Đánh dấu code cũ.
+- Xác định callsite.
+- Loại bỏ code không còn được sử dụng một cách có kiểm soát.
+- Giữ lại các chức năng Firebase Authentication đang cần thiết.
+
+---
+
+# 6. KIỂM TRA BẢO MẬT VÀ NGHIỆP VỤ TOÀN HỆ THỐNG
+
+Ngoài 14 vấn đề trong PDF, hãy thực hiện kiểm tra hồi quy toàn bộ những thành phần liên quan.
+
+## Authentication
+
+Kiểm tra:
+
+- Đăng ký.
+- Đăng nhập.
+- Đăng xuất.
+- Google Sign-In.
+- GitHub OAuth.
+- Firebase ID Token.
+- Token expiration.
+- Token refresh.
+- Session persistence.
+- Account status.
+- Password hashing nếu hệ thống có mật khẩu riêng.
+
+## Authorization
+
+Kiểm tra các vai trò hiện có:
+
+- AD.
+- ACC.
+- CS.
+- KT.
+- HR.
+- KH.
+
+Kiểm tra:
+
+- RBAC.
+- IDOR.
+- Resource ownership.
+- Project-level permission.
+- Document-level permission.
+- API authorization.
+- Truy cập trái phép giữa các vai trò.
+
+Người dùng không được phép xem hoặc sửa dữ liệu của người dùng khác khi không có quyền.
+
+## Financial Integrity
+
+Đặc biệt chú ý:
+
+- Payment creation.
+- Payment confirmation.
+- Webhook.
+- Duplicate webhook.
+- Idempotency.
+- Ledger.
+- Order state transition.
+- Refund nếu có.
+- Transaction consistency.
+
+Không cho phép thanh toán bị ghi nhận hai lần khi webhook được gọi nhiều lần.
+
+Không để frontend tự xác nhận thanh toán thành công.
+
+## Document Security
+
+Kiểm tra:
+
+- Upload.
+- Download.
+- File signature.
+- Magic bytes.
+- SHA-256.
+- File size.
+- File type.
+- Malware scan.
+- Ownership.
+- Permission.
+- Revocation.
+- Versioning.
+
+## API Security
+
+Kiểm tra:
+
+- Input validation.
+- Output validation khi phù hợp.
+- CORS.
+- Rate limiting.
+- Security headers.
+- Error disclosure.
+- Authentication middleware.
+- Authorization middleware.
+- Request size limits.
+- Secret management.
+
+Không đưa API key, MongoDB URI, Firebase service-account private key hoặc token vào frontend và Git repository.
+
+---
+
+# 7. KẾ HOẠCH THỰC HIỆN
+
+Không sửa toàn bộ dự án cùng lúc.
+
+Hãy chia thành các giai đoạn có kiểm soát.
+
+## PHASE 0 — Kiểm kê và bảo toàn
+
+- Kiểm tra toàn bộ cây thư mục.
+- Kiểm tra package.json và lockfile.
+- Kiểm tra môi trường Node.
+- Kiểm tra cấu hình.
+- Kiểm tra Git status.
+- Tạo backup hoặc nhánh làm việc riêng nếu có Git.
+- Không thay đổi dữ liệu cloud.
+- Xác định các file quan trọng cần bảo vệ.
+
+Đầu ra: Project Inventory và Change Plan.
+
+## PHASE 1 — Database và cấu hình kết nối
+
+Tập trung F-02, F-03 và F-12.
+
+- Đồng bộ MongoDB.
+- Đồng bộ Firebase.
+- Chuẩn hóa biến môi trường.
+- Xác định MongoDB là nguồn dữ liệu nghiệp vụ.
+- Xác minh project và database chính thức.
+- Chuẩn hóa storage routing.
+- Kiểm tra diagnostics ban đầu.
+
+Đầu ra: Database Configuration Report.
+
+Không ghi dữ liệu lên database production khi chưa được xác nhận.
+
+## PHASE 2 — Backend và production startup
+
+Tập trung F-01 và F-09.
+
+- Sửa build.
+- Sửa start.
+- Đồng bộ Node.
+- Hoàn thiện error handling.
+- Hoàn thiện health check.
+- Kiểm tra kết nối database.
+- Thêm smoke test.
+
+Đầu ra: Production Startup Report.
+
+## PHASE 3 — MongoDB integrity và migration
+
+Tập trung F-04.
+
+- Sửa index creation.
+- Kiểm tra duplicate.
+- Kiểm tra unique indexes.
+- Kiểm tra TTL indexes.
+- Migration fail-closed.
+- Kiểm tra consistency.
+
+Đầu ra: MongoDB Integrity Report.
+
+## PHASE 4 — Bảo mật tài liệu và OAuth
+
+Tập trung F-05, F-06, F-07 và F-08.
+
+- Chuẩn hóa upload.
+- Triển khai scanner.
+- Thiết lập object storage.
+- Hoàn thiện document lifecycle.
+- Chuyển OAuth exchange sang storage bền vững.
+- Kiểm thử security.
+
+Đầu ra: Security & Storage Report.
+
+## PHASE 5 — Frontend, Dashboard và Mobile
+
+Tập trung F-10, F-11 và F-13.
+
+- Đồng bộ frontend với backend.
+- Loại bỏ hiển thị dữ liệu giả như dữ liệu thật.
+- Chuẩn hóa loading/error states.
+- Cải thiện database diagnostics.
+- Hoàn thiện mobile SDK hiện có.
+- Xác định phạm vi Flutter app.
+
+Đầu ra: Frontend & Mobile Report.
+
+## PHASE 6 — Firebase Rules, integration và regression testing
+
+Tập trung F-14 và các chức năng nghiệp vụ.
+
+- Kiểm tra Firebase rules.
+- Thiết lập emulator nếu còn sử dụng Firestore.
+- Kiểm tra toàn bộ authentication.
+- Kiểm tra RBAC.
+- Kiểm tra payment.
+- Kiểm tra documents.
+- Kiểm tra API.
+- Kiểm tra responsive.
+- Chạy toàn bộ test.
+
+Đầu ra: Final QA Report.
+
+---
+
+# 8. TIÊU CHUẨN KIỂM THỬ BẮT BUỘC
+
+Không chỉ kiểm tra xem trang web có mở được hay không.
+
+Phải kiểm tra cả hoạt động thực tế của nghiệp vụ.
+
+### Test 1 — Hệ thống
+
+- Cài dependency sạch.
+- Build frontend.
+- Build backend.
+- Start server.
+- Kiểm tra health endpoint.
+- Kiểm tra lỗi runtime.
+- Kiểm tra log.
+
+### Test 2 — MongoDB
+
+- Kết nối database.
+- Xác minh database name.
+- Kiểm tra collection.
+- Kiểm tra schema.
+- Kiểm tra index.
+- Kiểm tra migration.
+- Kiểm tra duplicate.
+- Kiểm tra đọc và ghi trong staging.
+
+### Test 3 — Authentication
+
+- Đăng ký.
+- Đăng nhập.
+- Đăng xuất.
+- Google Sign-In.
+- GitHub OAuth.
+- Token verification.
+- Token expiration.
+- Tài khoản bị khóa.
+- Đăng nhập đồng thời.
+
+### Test 4 — Phân quyền
+
+- Admin.
+- Accounting.
+- Customer Service.
+- Technical.
+- HR.
+- Customer.
+
+Kiểm tra truy cập đúng và truy cập trái phép.
+
+### Test 5 — Nghiệp vụ
+
+- Tạo yêu cầu.
+- Quản lý báo giá.
+- Tạo đơn hàng.
+- Quản lý dự án.
+- Xử lý thanh toán.
+- Upload tài liệu.
+- Download tài liệu.
+- Quản lý phiên bản.
+- Audit log.
+
+### Test 6 — Giao diện
+
+- Desktop.
+- Tablet.
+- Mobile viewport.
+- Loading state.
+- Empty state.
+- Error state.
+- Responsive.
+- Không có console error nghiêm trọng.
+- Không có dữ liệu demo bị nhầm thành dữ liệu thật.
+
+### Test 7 — Regression
+
+Sau mỗi giai đoạn, phải kiểm tra những chức năng liên quan trước đây vẫn hoạt động.
+
+Không chấp nhận sửa một lỗi nhưng tạo ra một lỗi khác nghiêm trọng hơn.
+
+---
+
+# 9. QUY ĐỊNH VỀ QUYỀN TRUY CẬP VÀ DỮ LIỆU
+
+Bạn không được tự ý truy cập hoặc giả định quyền truy cập vào MongoDB Atlas hay Firebase Console.
+
+Nếu chỉ có mã nguồn, hãy kiểm tra từ mã nguồn.
+
+Nếu cần thông tin môi trường, hãy nêu chính xác biến hoặc màn hình cấu hình cần xác minh.
+
+Tuyệt đối không yêu cầu người dùng gửi:
+
+- Mật khẩu MongoDB.
+- MongoDB connection string đầy đủ.
+- Firebase service-account private key.
+- JWT secret.
+- API key.
+- OAuth client secret.
+- Access token.
+- Refresh token.
+
+Không in giá trị nhạy cảm trong log hoặc báo cáo.
+
+Không tự động sửa dữ liệu production.
+
+Mọi migration có nguy cơ mất dữ liệu phải có:
+
+1. Backup.
+2. Pre-migration verification.
+3. Migration plan.
+4. Rollback plan.
+5. Post-migration validation.
+
+Nếu không đủ thông tin để xác định database hoặc project chính thức, không được tự đoán và ghi đè cấu hình.
+
+---
+
+# 10. QUY ĐỊNH VỀ CHẤT LƯỢNG CODE
+
+Mọi code được thêm hoặc sửa phải đáp ứng:
+
+- TypeScript strict typing phù hợp với cấu trúc dự án.
+- Không tạo thêm `any` tùy tiện.
+- Không dùng mock data để che giấu lỗi API.
+- Không tạo duplicate service.
+- Không tạo duplicate API.
+- Không hard-code secrets.
+- Không để catch rỗng.
+- Không để TODO quan trọng mà không ghi nhận.
+- Có error handling.
+- Có logging phù hợp.
+- Có validation.
+- Có test cho logic quan trọng.
+- Có khả năng bảo trì.
+- Có khả năng mở rộng.
+
+Không thêm dependency nếu không thực sự cần thiết.
+
+Nếu thêm dependency, hãy giải thích lý do, mức độ cần thiết và ảnh hưởng của nó.
+
+---
+
+# 11. CÁCH BẠN PHẢI BÁO CÁO TIẾN ĐỘ VÀ KẾT QUẢ
+
+Sau mỗi giai đoạn, phải báo cáo theo cấu trúc:
+
+| Hạng mục | Nội dung |
+|---|---|
+| Vấn đề | Lỗi đang xử lý |
+| Nguyên nhân | Root cause |
+| File liên quan | Đường dẫn file |
+| Thay đổi | Nội dung đã sửa |
+| Kiểm thử | Lệnh và kết quả thực tế |
+| Rủi ro | Ảnh hưởng còn lại |
+| Trạng thái | PASS / FAIL / BLOCKED |
+
+Phân loại lỗi:
+
+- P0: Chặn khởi động, mất dữ liệu hoặc lỗi bảo mật nghiêm trọng.
+- P1: Ảnh hưởng chức năng nghiệp vụ hoặc tính toàn vẹn dữ liệu.
+- P2: Lỗi giao diện, vận hành, diagnostics hoặc tính nhất quán.
+- P3: Tối ưu hiệu suất, maintainability và technical debt.
+
+Đối với mỗi lỗi, phải ghi rõ:
+
+- Đã sửa.
+- Đã kiểm thử.
+- Chưa kiểm thử.
+- Không thể kiểm thử vì thiếu quyền hoặc môi trường.
+- Cần người dùng xác nhận.
+
+Không được đánh dấu PASS nếu mới chỉ đọc code mà chưa kiểm thử.
+
+---
+
+# 12. TIÊU CHÍ HOÀN THÀNH DỰ ÁN
+
+AstraAI chỉ được đánh giá là sẵn sàng production khi đáp ứng được các tiêu chí sau:
+
+1. Backend khởi chạy thành công trên môi trường Node được chốt.
+2. Frontend build thành công.
+3. MongoDB kết nối đúng database chính thức.
+4. Firebase Client và Admin sử dụng cùng project khi còn cần Firebase.
+5. Không có dữ liệu nghiệp vụ bị ghi nhầm database.
+6. Index bắt buộc được tạo và xác minh.
+7. Migration an toàn.
+8. Authentication hoạt động.
+9. Authorization hoạt động.
+10. Không có lỗi IDOR nghiêm trọng.
+11. Payment có idempotency và kiểm soát trạng thái.
+12. Upload/download an toàn.
+13. File lưu trữ bền vững.
+14. GitHub OAuth hoạt động ổn định khi nhiều instance.
+15. Dashboard không nhầm dữ liệu demo với dữ liệu live.
+16. Diagnostics phản ánh đúng hệ thống.
+17. Mobile SDK có contract và test hợp lệ; nếu cần mobile app thì phải ghi nhận rõ app đã được xây dựng hay chưa.
+18. Firebase Rules được kiểm chứng nếu Firestore còn được sử dụng.
+19. Các test quan trọng pass.
+20. Không còn lỗi P0 chưa xử lý.
+21. Các vấn đề P1 còn lại phải được ghi nhận và đánh giá rõ ràng trước khi phát hành.
+
+Không được cam kết rằng hệ thống hoàn toàn không có lỗi. Phải báo cáo đúng những gì đã kiểm chứng.
+
+---
+
+# 13. YÊU CẦU THỰC HIỆN NGAY
+
+Bây giờ hãy bắt đầu.
+
+BƯỚC 1: Đọc đầy đủ file PDF báo cáo được đính kèm.
+
+BƯỚC 2: Đọc và kiểm kê toàn bộ source code hiện tại.
+
+BƯỚC 3: Đối chiếu từng lỗi F-01 đến F-14 với source code.
+
+BƯỚC 4: Đưa ra bảng đánh giá gồm:
+
+- Mã lỗi.
+- Tình trạng hiện tại.
+- Bằng chứng.
+- Nguyên nhân gốc.
+- Phương án sửa.
+- File cần chỉnh sửa.
+- Mức độ ưu tiên.
+
+BƯỚC 5: Xác định các vấn đề cần người dùng xác nhận, đặc biệt là:
+
+- MongoDB database chính thức: `LS-Database` hay `astraai`.
+- Firebase project chính thức: `ls-mobileapp` hay `graceful-weft-cpt51`.
+- Firestore có còn là nơi lưu dữ liệu nghiệp vụ hay không.
+- Mobile hiện tại là SDK hay phải phát triển thành ứng dụng Flutter.
+
+BƯỚC 6: Lập kế hoạch sửa chữa theo các PHASE ở trên.
+
+BƯỚC 7: Sau khi xác định được những cấu hình không phụ thuộc vào dữ liệu production, hãy bắt đầu chỉnh sửa trực tiếp các file có thể sửa an toàn.
+
+Đối với những thay đổi liên quan đến database production, thông tin xác thực hoặc migration có nguy cơ mất dữ liệu, hãy chuẩn bị phương án và yêu cầu xác nhận trước khi thực hiện.
+
+BƯỚC 8: Chạy test sau từng giai đoạn.
+
+BƯỚC 9: Tổng hợp kết quả và đưa ra báo cáo cuối cùng.
+
+---
+
+# 14. YÊU CẦU CUỐI CÙNG
+
+Tôi không cần một bản trả lời chung chung chỉ đưa ra các lời khuyên.
+
+Tôi cần bạn thực sự làm việc trên dự án AstraAI hiện tại.
+
+Hãy ưu tiên:
+
+**ĐÚNG KIẾN TRÚC → ĐÚNG CƠ SỞ DỮ LIỆU → ĐÚNG NGHIỆP VỤ → AN TOÀN → ỔN ĐỊNH → KIỂM THỬ → SẴN SÀNG TRIỂN KHAI.**
+
+Không chạy theo việc sửa càng nhiều file càng tốt.
+
+Hãy tập trung sửa đúng nguyên nhân, giữ lại những gì đang hoạt động hiệu quả, loại bỏ những gì thực sự không còn cần thiết và đảm bảo các module trong dự án hoạt động thống nhất.
+
+Mục tiêu là một AstraAI có thể vận hành thực tế, dữ liệu chính xác, đăng nhập ổn định, phân quyền an toàn, không phát sinh lỗi dữ liệu giữa MongoDB và Firebase, dễ bảo trì và có khả năng phát triển lâu dài.
+
+**Hãy bắt đầu bằng việc đọc PDF và kiểm kê source code. Chưa được tự ý thay đổi cấu hình production hoặc dữ liệu cloud khi chưa xác nhận đích dữ liệu chính thức.**

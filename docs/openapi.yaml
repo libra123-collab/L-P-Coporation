@@ -1,0 +1,553 @@
+openapi: 3.1.0
+info:
+  title: AstraAI Unified Operations API
+  version: 2.0.0
+  description: Shared backend REST API for AstraAI Web (React) and Mobile (Flutter/Android). MongoDB is the single operational source of truth.
+servers:
+  - url: /api
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: astraai_session
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: {}
+    ErrorEnvelope:
+      type: object
+      required: [data, error, message, requestId]
+      properties:
+        data: { nullable: true }
+        error: { $ref: '#/components/schemas/ApiError' }
+        message: { type: string }
+        requestId: { type: string }
+    MoneyMinor:
+      type: object
+      required: [amountMinor, currency]
+      properties:
+        amountMinor: { type: integer, minimum: 0 }
+        currency: { type: string, enum: [VND, USD] }
+paths:
+  /db/health:
+    get:
+      summary: Sanitized MongoDB health check
+      responses:
+        '200': { description: Health report }
+  /auth/session:
+    post:
+      summary: Customer Google ID token login/signup (enforces KH)
+      responses:
+        '200': { description: Authenticated KH session }
+        '401': { description: Invalid Firebase ID token }
+        '503': { description: MongoDB unavailable }
+  /auth/staff-login:
+    post:
+      summary: Staff/Admin credential login (triggers TOTP MFA challenge when enrolled)
+      responses:
+        '200': { description: Session or MFA challenge payload }
+        '401': { description: Invalid credentials }
+        '429': { description: Lockout or rate limit }
+  /auth/mfa/enroll:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Start TOTP MFA enrollment for staff/admin
+      responses:
+        '200': { description: otpauthUri and manual Base32 secret }
+  /auth/mfa/verify-enroll:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Confirm TOTP MFA enrollment and issue recovery codes
+      responses:
+        '200': { description: Verified session and 8 one-time recovery codes }
+  /auth/mfa/challenge:
+    post:
+      summary: Complete login MFA challenge via TOTP or recovery code
+      responses:
+        '200': { description: MFA-verified session }
+        '401': { description: Invalid or replayed code }
+  /auth/me:
+    get:
+      summary: Validate active session
+      responses:
+        '200': { description: Current session user }
+  /auth/logout:
+    post:
+      summary: Revoke current JTI and clear session cookie
+      responses:
+        '200': { description: Logged out }
+  /admin/staff-accounts:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List provisioned staff accounts (AD + MFA)
+      responses:
+        '200': { description: Staff account list }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Provision staff account (AD + MFA)
+      responses:
+        '201': { description: Created staff account }
+  /catalog/services:
+    get:
+      summary: List configurable AstraAI services across 3 groups
+      responses:
+        '200': { description: Active service catalog }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Upsert/version service catalog item (AD + MFA)
+      responses:
+        '201': { description: Versioned catalog service created }
+  /policies:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List active operational & governance policies (AD)
+      responses:
+        '200': { description: Active policies }
+  /policies/seed-demo:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Seed demo policies in non-production environments (AD + MFA)
+      responses:
+        '200': { description: Demo policies seeded }
+        '403': { description: Forbidden in production }
+  /policies/{policyKey}:
+    put:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Update policy creating next immutable version (AD + MFA)
+      responses:
+        '200': { description: Updated policy version }
+  /requests:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List service requests filtered by actor role & scope (HR blocked)
+      responses:
+        '200': { description: Paginated requests }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Create service request draft (KH only)
+      responses:
+        '201': { description: Draft created }
+  /requests/{requestId}:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Get service request detail, assessments, and quotes
+      responses:
+        '200': { description: Service request detail }
+        '403': { description: Forbidden outside owner/assignee scope }
+    patch:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Update draft or NEEDS_INFO service request (KH owner)
+      responses:
+        '200': { description: Updated service request }
+  /requests/{requestId}/submit:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Submit validated draft (DRAFT -> SUBMITTED)
+      responses:
+        '200': { description: Submitted request }
+        '422': { description: Missing mandatory fields }
+  /requests/{requestId}/claim:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Atomically claim submitted request (CS)
+      responses:
+        '200': { description: Claimed by CS }
+        '409': { description: Already claimed or invalid state }
+  /requests/{requestId}/verify:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: CS intake decision (NEEDS_INFO, REJECT, or SEND_TO_ASSESSMENT)
+      responses:
+        '200': { description: Verification decision recorded }
+  /requests/{requestId}/assessments:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Submit technical feasibility assessment (assigned KT)
+      responses:
+        '200': { description: Assessment recorded }
+  /quotes:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List quotes in actor scope
+      responses:
+        '200': { description: Quotes list }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Create quote draft anchored to FEASIBLE assessment (CS/AD)
+      responses:
+        '201': { description: Quote created }
+  /quotes/{quoteId}/send:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Send quote to KH (enforces AD exception approval when exceeding discount threshold)
+      responses:
+        '200': { description: Quote sent }
+        '409': { description: Exception approval required }
+  /quotes/{quoteId}/accept:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Customer accept SENT quote -> locks snapshot & creates single order (idempotent)
+      responses:
+        '201': { description: Quote accepted and Order created }
+  /quotes/{quoteId}/reject:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Customer reject SENT quote
+      responses:
+        '200': { description: Quote rejected }
+  /exceptions:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List exception approvals (AD all; CS/ACC/KT own)
+      responses:
+        '200': { description: Exception requests }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Request AD exception approval for quote discount or fee waiver
+      responses:
+        '201': { description: Exception request created }
+  /exceptions/{approvalId}/decide:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: AD approves or rejects pending exception (enforces no self-approval + MFA)
+      responses:
+        '200': { description: Decision recorded }
+  /orders:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List orders in actor scope (KH/CS/ACC/AD)
+      responses:
+        '200': { description: Orders list }
+  /orders/{orderId}/payment-intents:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Create payment intent for customer order
+      responses:
+        '201': { description: Payment intent created }
+  /payments:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List payments and ledger entries (ledger visible to ACC/AD)
+      responses:
+        '200': { description: Payments and ledger entries }
+  /payments/webhook/{provider}:
+    post:
+      summary: HMAC-SHA256 signed payment provider webhook (idempotent)
+      responses:
+        '200': { description: Webhook processed }
+        '401': { description: Invalid webhook signature }
+  /payments/{paymentId}/reconcile:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: ACC manual bank reconciliation (blocks CS; rejects receipt-only payload)
+      responses:
+        '200': { description: Payment verified and ledger credited }
+  /refunds:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Execute refund with cumulative guard and AD policy approval
+      responses:
+        '201': { description: Refund executed and ledger debited }
+  /projects:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List projects filtered by owner KH or active KT membership
+      responses:
+        '200': { description: Projects list }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: AD assigns project when quote ACCEPTED and funding gate met (idempotent + MFA)
+      responses:
+        '201': { description: Project and members created }
+        '409': { description: Funding or quote gate unmet }
+  /projects/{projectId}:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Get project members, milestones, tasks, changes, and acceptances
+      responses:
+        '200': { description: Project workspace detail }
+        '403': { description: Non-member KT or non-owner KH blocked }
+  /projects/{projectId}/tasks:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Create Kanban task in project (active KT member/lead)
+      responses:
+        '201': { description: Task created }
+  /tasks/{taskId}:
+    patch:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Transition task state (checks DB membership on task.projectId)
+      responses:
+        '200': { description: Task updated }
+  /projects/{projectId}/qa-checks:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Record QA checklist result on project milestone (KT)
+      responses:
+        '201': { description: QA check created }
+  /milestones/{milestoneId}/submit:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Assigned KT submits deliverable version + checksum for milestone
+      responses:
+        '200': { description: Milestone submitted }
+  /milestones/{milestoneId}/decision:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Owner KH approves or requests rework on submitted milestone
+      responses:
+        '200': { description: Acceptance or rework recorded }
+  /projects/{projectId}/changes:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Propose scope/cost/timeline change request
+      responses:
+        '201': { description: Change request created }
+  /changes/{changeId}/approve:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Co-approve change request (KH + AD) preserving immutable quote snapshot
+      responses:
+        '200': { description: Change approval or versioned quote applied }
+  /projects/{projectId}/settlement:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: ACC confirms 100% financial settlement on order before handover
+      responses:
+        '200': { description: Order settled }
+  /projects/{projectId}/handover:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: KT records final handover after customer acceptance and settlement gate
+      responses:
+        '200': { description: Project handed over }
+  /projects/{projectId}/close:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: CS closes project after dual acceptance + handover gate
+      responses:
+        '200': { description: Project and order closed }
+  /documents:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List document versions accessible to current actor
+      responses:
+        '200': { description: Scoped document versions }
+  /documents/upload-init:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Initialize private document upload metadata in PENDING_SCAN
+      responses:
+        '201': { description: Upload initialized }
+  /documents/{versionId}/upload-content:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Upload private document bytes with magic-byte & SHA-256 check
+      responses:
+        '200': { description: Content stored and scanned }
+  /documents/{versionId}/grants:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Grant time-bound metadata or download access to document version
+      responses:
+        '201': { description: Access grant created }
+  /documents/grants/{grantId}/revoke:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Immediately revoke active document access grant
+      responses:
+        '200': { description: Grant revoked }
+  /documents/{versionId}/download:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Policy, active grant, and scanStatus=SAFE checked gateway download
+      responses:
+        '200': { description: Private document binary download }
+        '403': { description: Missing grant, revoked, expired, or scan not SAFE }
+  /tickets:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List support tickets in actor scope (HR & ACC excluded)
+      responses:
+        '200': { description: Ticket list }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Create support ticket
+      responses:
+        '201': { description: Ticket created }
+  /tickets/{ticketId}:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Get support ticket & messages (internal notes hidden from KH)
+      responses:
+        '200': { description: Ticket detail and scoped messages }
+  /tickets/{ticketId}/messages:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Post public reply or internal note on support ticket
+      responses:
+        '201': { description: Message created }
+  /tickets/{ticketId}/status:
+    patch:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Transition support ticket status
+      responses:
+        '200': { description: Ticket status updated }
+  /contact-tickets:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List public website contact submissions (CS/AD)
+      responses:
+        '200': { description: Contact tickets }
+  /contact-tickets/{ticketCode}/convert:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Convert contact submission into linked CRM support ticket
+      responses:
+        '201': { description: Converted support ticket }
+  /notifications:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List recipient-scoped inbox notifications and unread count
+      responses:
+        '200': { description: Notifications }
+  /notifications/{notificationId}/read:
+    patch:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Mark recipient notification as read
+      responses:
+        '200': { description: Notification marked read }
+  /dashboard/summary:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Role-scoped real MongoDB KPI summary (no mock fallback)
+      responses:
+        '200': { description: Role KPIs }
+  /admin/audit-logs:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Query append-only audit trail (AD + MFA)
+      responses:
+        '200': { description: Paginated audit logs }
+  /admin/policy-decisions:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Query recorded RBAC/ABAC policy decisions (AD + MFA)
+      responses:
+        '200': { description: Policy decisions }
+  /hr/requisitions:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List HR recruitment requisitions (HR/AD only)
+      responses:
+        '200': { description: Requisitions }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Create recruitment requisition (HR/AD)
+      responses:
+        '201': { description: Requisition created }
+  /hr/requisitions/{requisitionId}/approve:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Approve recruitment requisition (AD + MFA)
+      responses:
+        '200': { description: Requisition approved }
+  /hr/job-posts:
+    get:
+      summary: List published job posts publicly or all job posts for HR/AD
+      responses:
+        '200': { description: Job posts }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Create job post draft (HR/AD)
+      responses:
+        '201': { description: Job post created }
+  /hr/job-posts/{jobId}/transition:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Transition job post workflow (AD required to publish from PENDING_APPROVAL)
+      responses:
+        '200': { description: Job post transitioned }
+  /careers/apply:
+    post:
+      summary: Public candidate application submission for PUBLISHED job post
+      responses:
+        '201': { description: Application received }
+  /hr/applications:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List candidate applications (HR/AD only)
+      responses:
+        '200': { description: Applications }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Create candidate application internally (HR/AD)
+      responses:
+        '201': { description: Application created }
+  /hr/applications/{applicationId}/transition:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Advance candidate stage via application state machine
+      responses:
+        '200': { description: Application transitioned }
+  /hr/interviews:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List scheduled interviews (HR/AD)
+      responses:
+        '200': { description: Interviews }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Schedule interview with interviewer conflict guard
+      responses:
+        '201': { description: Interview scheduled }
+        '409': { description: Interviewer conflict }
+  /hr/applications/{applicationId}/evaluations:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Record interview evaluation scorecard
+      responses:
+        '201': { description: Evaluation created }
+  /hr/offers:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List candidate offers (HR/AD)
+      responses:
+        '200': { description: Offers }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Issue employment offer (HR/AD)
+      responses:
+        '201': { description: Offer issued }
+  /hr/offers/{offerId}/decision:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Record offer acceptance or decline
+      responses:
+        '200': { description: Offer updated }
+  /hr/onboarding-approvals:
+    get:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: List onboarding provisioning proposals (HR/AD)
+      responses:
+        '200': { description: Onboarding proposals }
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: Propose hired candidate for staff account provisioning (HR/AD)
+      responses:
+        '201': { description: Onboarding proposal created }
+  /hr/onboarding-approvals/{approvalId}/decide:
+    post:
+      security: [{ BearerAuth: [] }, { SessionCookie: [] }]
+      summary: AD + MFA approves onboarding to provision staff account with zero project access
+      responses:
+        '200': { description: Onboarding decided and staff account provisioned when APPROVED }
+
